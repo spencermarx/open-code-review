@@ -6,7 +6,7 @@
  * stdout content, and filesystem side effects.
  */
 
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, it, expect, afterAll } from "vitest";
 import { spawnCli } from "./helpers/spawn-cli.js";
@@ -157,6 +157,22 @@ describe("CLI smoke tests", () => {
       expect(readFileSync(pointer, "utf-8")).toBe("---\nname: ocr\n---\nmine\n");
       expect(result.stdout + result.stderr).toContain("Codex");
       expect(result.stderr).not.toContain("Some updates failed");
+    });
+
+    it("ocr init keeps a tool whose skills directory cannot be written", async () => {
+      const project = tracked(createTempProject());
+      mkdirSync(resolve(project.dir, ".agents"));
+      writeFileSync(resolve(project.dir, ".agents", "skills"), "not a directory");
+
+      const result = await spawnCli(["init", "--tools", "codex"], { cwd: project.dir });
+
+      expect(result.exitCode).toBe(0);
+      expect(result.stderr).not.toContain("Some installations failed");
+      expect(result.stderr).toContain(".agents/skills/ocr/SKILL.md");
+      const saved = JSON.parse(
+        readFileSync(resolve(project.dir, ".ocr", "cli-config.json"), "utf-8"),
+      ) as { configuredTools?: string[] };
+      expect(saved.configuredTools).toContain("codex");
     });
 
     it("ocr init --help lists the valid tool ids", async () => {

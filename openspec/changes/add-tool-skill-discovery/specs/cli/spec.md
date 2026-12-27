@@ -2,7 +2,7 @@
 
 ### Requirement: Tool Skill Discovery
 
-The CLI SHALL install a thin OCR skill pointer into the skills directory of each selected tool that declares one. The pointer SHALL be written to `<skillsDir>/ocr/SKILL.md`, SHALL carry the packaged `SKILL.md` frontmatter verbatim and the marker line `This skill is managed by Open Code Review.`, and its body SHALL defer to `.ocr/skills/SKILL.md` in the project root (the directory `ocr init` ran in). The full skill SHALL remain only in `.ocr/skills/`. A `SKILL.md` at a pointer path without the marker SHALL NOT be overwritten.
+The CLI SHALL write one thin OCR skill pointer, `<skillsDir>/ocr/SKILL.md`, per distinct skills directory of the selected tools. It SHALL carry the packaged `SKILL.md` frontmatter verbatim and the line `This skill is managed by Open Code Review.`, and SHALL defer to `.ocr/skills/SKILL.md` in the project root. A `SKILL.md` without that line SHALL NOT be overwritten. A pointer problem SHALL be a warning, never a tool failure.
 
 #### Scenario: Host tool gets its skill pointer
 
@@ -64,7 +64,7 @@ The CLI SHALL install a thin OCR skill pointer into the skills directory of each
 
 #### Scenario: Skills root pre-selects the agents target
 
-- **GIVEN** the project contains `.agents/skills/`
+- **GIVEN** the project's `.agents/skills/` holds a skill other than OCR's own pointer
 - **WHEN** user runs `ocr init` interactively
 - **THEN** the `agents` target is pre-selected
 - **AND** a bare `.agents/` directory without `skills/` does not pre-select it
@@ -74,6 +74,13 @@ The CLI SHALL install a thin OCR skill pointer into the skills directory of each
 - **GIVEN** no tools are saved in the CLI config and `.agents/skills/` exists without an OCR-managed pointer
 - **WHEN** user runs `ocr update`
 - **THEN** the `agents` target is not adopted
+
+#### Scenario: Unwritable skills directory
+
+- **GIVEN** `.agents/skills` exists as a file
+- **WHEN** user runs `ocr init --tools codex`
+- **THEN** Codex is installed and saved as a configured tool
+- **AND** the CLI prints a warning naming `.agents/skills/ocr/SKILL.md`
 
 #### Scenario: Pointer left in an unused directory
 

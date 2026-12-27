@@ -25,7 +25,8 @@ This change supersedes community PR #79 (`add-universal-agents-skills`), which m
 - When a selected tool declares a `skillsDir`, `ocr init` and `ocr update` write a **thin skill pointer** to `<skillsDir>/ocr/SKILL.md`. It carries the packaged `SKILL.md` frontmatter verbatim, an OCR marker line, and a body that says to read and follow `.ocr/skills/SKILL.md` in the project root (the directory `ocr init` ran in). Tools sharing a directory share one file. A `SKILL.md` at that path that OCR did not write is never overwritten.
 - Add an install target `agents` ("Other agents (.agents/skills)") for agents OCR does not list. It declares `skillsDir: .agents/skills` and no commands. The id matches OpenSpec's equivalent target.
 - `commandsDir` + `commandStrategy` become one optional `commands: { dir, strategy }` field, so a target without commands is representable. Every existing tool keeps its commands unchanged.
-- `init` pre-selects `agents` only when `.agents/skills/` exists. A legacy `ocr update` (no saved tools) adopts `agents` only through a pointer OCR already owns.
+- Pointers are installed once per directory after the per-tool installs; a pointer problem is a warning and never fails a tool.
+- `init` pre-selects `agents` only when `.agents/skills/` holds a skill other than OCR's own pointer. A legacy `ocr update` (no saved tools) adopts `agents` only through a pointer OCR already owns.
 - A managed pointer in a skills directory that no selected tool uses any more is reported, not deleted.
 - **Behaviour change for existing installs:** `ocr update` now writes the pointer for already-selected tools that declare a `skillsDir` (for example `.claude/skills/ocr/SKILL.md` for Claude Code users, `.agents/skills/ocr/SKILL.md` for Codex users). This is the intended default; it is called out in the changelog through the `feat` commit.
 
