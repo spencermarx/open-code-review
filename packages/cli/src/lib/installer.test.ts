@@ -6,6 +6,7 @@ import {
   readFileSync,
   rmSync,
   chmodSync,
+  symlinkSync,
 } from "node:fs";
 import { join, dirname } from "node:path";
 import { tmpdir } from "node:os";
@@ -457,6 +458,14 @@ describe("skill pointer planning and detection", () => {
     writeFileSync(join(testDir, ".agents/skills/notes.md"), "");
 
     expect(detectInstalledTools(testDir, [tool("agents")])).toEqual([]);
+  });
+
+  it("counts a symlinked skill directory when pre-selecting agents", () => {
+    mkdirSync(join(testDir, "shared-skill"), { recursive: true });
+    mkdirSync(join(testDir, ".agents/skills"), { recursive: true });
+    symlinkSync(join(testDir, "shared-skill"), join(testDir, ".agents/skills/shared"));
+
+    expect(detectInstalledTools(testDir, [tool("agents")]).map((t) => t.id)).toEqual(["agents"]);
   });
 
   it("keeps saved tools checked on re-init, including an agents-only install", () => {

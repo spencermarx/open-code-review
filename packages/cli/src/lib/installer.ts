@@ -599,7 +599,7 @@ export function detectInstalledTools(
           withFileTypes: true,
         }).some(
           (entry) =>
-            entry.isDirectory() &&
+            (entry.isDirectory() || entry.isSymbolicLink()) &&
             entry.name !== "ocr" &&
             !entry.name.startsWith("."),
         );
@@ -646,8 +646,9 @@ export function detectConfiguredTools(
  * Which tools `ocr update` refreshes. Saved preferences from `ocr init` win.
  * Without them (legacy installs), fall back to tools that already carry an
  * OCR install, plus tools with commands whose config directory exists. A
- * target without commands is never adopted from directory presence alone:
- * `update` writes without asking, so it only refreshes a pointer OCR owns.
+ * target without commands is never adopted from directory presence alone
+ * (`update` writes without asking): only through a pointer OCR owns that no
+ * adopted tool already accounts for.
  */
 export function resolveToolsToUpdate(
   targetDir: string,
@@ -674,13 +675,15 @@ export function resolveToolsToUpdate(
   // An owned pointer in a shared directory cannot say which tool it was
   // written for. Adopt a command-less target only when no adopted tool
   // already accounts for that directory.
-  const coveredDirs = new Set(adopted.map((t) => t.skillsDir));
+  const coveredDirs = new Set(
+    adopted.flatMap((t) => (t.skillsDir ? [t.skillsDir] : [])),
+  );
   return tools.filter(
     (tool) =>
       adopted.includes(tool) ||
       (tool.commands === undefined &&
         configured.has(tool.id) &&
-        !coveredDirs.has(tool.skillsDir)),
+        !(tool.skillsDir && coveredDirs.has(tool.skillsDir))),
   );
 }
 

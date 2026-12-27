@@ -26,7 +26,7 @@ This change supersedes community PR #79 (`add-universal-agents-skills`), which m
 - Add an install target `agents` ("Other agents (.agents/skills)") for agents OCR does not list. It declares `skillsDir: .agents/skills` and no commands. The id matches OpenSpec's equivalent target.
 - `commandsDir` + `commandStrategy` become one optional `commands: { dir, strategy }` field, so a target without commands is representable. Every existing tool keeps its commands unchanged.
 - Pointers are installed once per directory after the per-tool installs; a pointer problem is a warning and never fails a tool.
-- `init` pre-selects `agents` only when `.agents/skills/` holds a skill other than OCR's own pointer. A legacy `ocr update` (no saved tools) adopts `agents` only through a pointer OCR already owns.
+- `init` pre-selects `agents` only when `.agents/skills/` holds a skill other than OCR's own pointer. Saved tools stay pre-selected on re-init. A legacy `ocr update` (no saved tools) adopts `agents` only through a pointer OCR owns that no adopted tool (e.g. Codex) accounts for.
 - A managed pointer in a skills directory that no selected tool uses any more is reported, not deleted.
 - **Behaviour change for existing installs:** `ocr update` now writes the pointer for already-selected tools that declare a `skillsDir` (for example `.claude/skills/ocr/SKILL.md` for Claude Code users, `.agents/skills/ocr/SKILL.md` for Codex users). This is the intended default; it is called out in the changelog through the `feat` commit.
 

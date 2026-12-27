@@ -157,6 +157,9 @@ describe("CLI smoke tests", () => {
       expect(readFileSync(pointer, "utf-8")).toBe("---\nname: ocr\n---\nmine\n");
       expect(result.stdout).toContain("Commands and skills updated");
       expect(result.stdout).toContain("Codex");
+      expect(result.stderr).toContain(
+        ".agents/skills/ocr/SKILL.md exists and was not written by OCR",
+      );
       expect(result.stderr).not.toContain("Some updates failed");
     });
 

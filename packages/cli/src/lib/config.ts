@@ -70,7 +70,8 @@ export type AIToolConfig = {
    * only `agents`, whose `.agents/` also holds rules and subagents): it is
    * pre-selected by other content in its `skillsDir` rather than by
    * `configDir`, and a legacy `ocr update` adopts it only through a pointer
-   * OCR already owns. See `detectInstalledTools` / `resolveToolsToUpdate`.
+   * OCR owns that no adopted tool accounts for. See `detectInstalledTools` /
+   * `resolveToolsToUpdate`.
    */
   commands?: CommandsConfig;
   /**

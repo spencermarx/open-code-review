@@ -72,20 +72,16 @@ export const initCommand = new Command("init")
         process.exit(1);
       }
     } else {
-      const preselected = defaultSelectedToolIds(
-        targetDir,
-        AI_TOOLS,
-        getConfiguredToolIds(targetDir),
-      );
+      const savedIds = getConfiguredToolIds(targetDir);
+      const preselected = defaultSelectedToolIds(targetDir, AI_TOOLS, savedIds);
 
       const choices = AI_TOOLS.map((tool) => {
-        const isInstalled = preselected.includes(tool.id);
+        const checked = preselected.includes(tool.id);
+        const label = savedIds.includes(tool.id) ? "(configured)" : "(detected)";
         return {
-          name: isInstalled
-            ? `${tool.name} ${chalk.dim("(detected)")}`
-            : tool.name,
+          name: checked ? `${tool.name} ${chalk.dim(label)}` : tool.name,
           value: tool.id,
-          checked: isInstalled,
+          checked,
         };
       });
 
