@@ -24,12 +24,13 @@ This change supersedes community PR #79 (`add-universal-agents-skills`). It keep
   | `agents` | `.agents/skills` |
 
   Every other tool declares none until its support is confirmed.
-- **Fewest pointers.** The planner writes the smallest set of `<dir>/ocr/SKILL.md` pointers that reaches every selected tool: Claude + Cursor → `.claude/skills` only; Codex + Cursor → `.agents/skills` only; Claude + Codex → both (the one unavoidable case; the files are identical).
+- **Fewest pointers.** The planner writes the smallest set of `<dir>/ocr/SKILL.md` pointers that reaches every selected tool, and among those the one where the fewest tools read two: Claude + Cursor → `.claude/skills` only; Codex + Cursor → `.agents/skills` only; Claude + Gemini + Cursor → `.claude` + `.gemini`; Claude + Codex → both (unavoidable; the files are identical).
 - **Churn-free pointer.** It carries only `name` and `description` from the packaged frontmatter, the marker line, and a body deferring to `.ocr/skills/SKILL.md`. No version, so releases do not touch users' committed files.
-- **OCR Claude Code plugin.** When `ocr@aclarify` is enabled in a Claude settings file, the Claude skill pointer and command references are skipped by default. `init` says so and saves `toolOverrides.claude` in `.ocr/cli-config.json`; `update` follows the saved value.
+- **OCR Claude Code plugin.** When `ocr@aclarify` is enabled in a Claude settings file, the Claude skill pointer and command references are skipped, and the CLI names the file. Plugin state is per machine (often the user's own settings), so it is detected on every `init` and `update` and never saved into the shared `.ocr/cli-config.json`; an explicit `toolOverrides.claude` there wins over detection. (This refines the approved design, which saved the detected value: review round 4 showed that leaks one developer's plugin to the whole team and skips existing installs.)
 - **Surface flags filter the plan.** `--commands` → `.ocr/commands/` + command references; `--skills` → `.ocr/skills/` + pointers; `--inject` → instruction blocks.
 - **Prune on request.** Stale OCR-managed pointers are reported; `ocr update --prune` removes them.
 - Add the `agents` target ("Other agents (.agents/skills)") with no commands, and make `commands` optional in the registry.
+- **Ownership and churn.** Every surface carries an OCR marker line; the executor never overwrites a file without it, and compares content ignoring line endings. Instruction files that already hold the current block are not rewritten.
 - **Behaviour change for existing installs:** `ocr update` writes pointers for already-selected tools (for example `.claude/skills/ocr/SKILL.md` for Claude Code users without the plugin). Called out through the `feat` commit.
 
 ## Impact

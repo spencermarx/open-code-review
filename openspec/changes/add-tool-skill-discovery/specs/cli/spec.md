@@ -9,6 +9,7 @@ The CLI SHALL compute every file `ocr init` and `ocr update` write as one plan: 
 - **GIVEN** a project where `ocr init` has completed
 - **WHEN** user runs `ocr update` with the same CLI version
 - **THEN** no tool command reference, skill pointer or instruction file is rewritten
+- **AND** a Windows checkout that turned those files' line endings into CRLF counts as unchanged
 
 #### Scenario: Dry run prints the plan
 
@@ -19,7 +20,7 @@ The CLI SHALL compute every file `ocr init` and `ocr update` write as one plan: 
 
 ### Requirement: Tool Skill Discovery
 
-Each tool SHALL declare every project skills directory its vendor documents it scanning. The CLI SHALL write the fewest thin pointers, `<dir>/ocr/SKILL.md`, that reach every selected tool. A pointer SHALL carry only the packaged `name` and `description`, the line `This skill is managed by Open Code Review.`, and SHALL defer to `.ocr/skills/SKILL.md` in the project root. A pointer problem SHALL be a warning, never a tool failure.
+Each tool SHALL declare every project skills directory its vendor documents it scanning. The CLI SHALL write the fewest thin pointers, `<dir>/ocr/SKILL.md`, that reach every selected tool, preferring a cover in which no tool reads two. A pointer SHALL carry only the packaged `name` and `description`, the line `This skill is managed by Open Code Review.`, and SHALL defer to `.ocr/skills/SKILL.md` in the project root. A pointer problem SHALL be a warning, never a tool failure.
 
 #### Scenario: Skills directories per tool
 
@@ -59,6 +60,12 @@ Each tool SHALL declare every project skills directory its vendor documents it s
 - **GIVEN** user runs `ocr init --tools claude,codex`
 - **WHEN** installation completes
 - **THEN** `.claude/skills/ocr/SKILL.md` and `.agents/skills/ocr/SKILL.md` both exist with identical content
+
+#### Scenario: Equal-size covers prefer no duplicate
+
+- **GIVEN** user runs `ocr init --tools claude,gemini,cursor`
+- **WHEN** installation completes
+- **THEN** the pointers are `.claude/skills/ocr/SKILL.md` and `.gemini/skills/ocr/SKILL.md`, so Cursor reads one
 
 #### Scenario: Pointer does not change across releases
 
@@ -103,15 +110,21 @@ Each tool SHALL declare every project skills directory its vendor documents it s
 
 ### Requirement: Claude Code Plugin Detection
 
-When the OCR Claude Code plugin (`ocr@aclarify`) is enabled in `.claude/settings.json`, `.claude/settings.local.json` or `~/.claude/settings.json`, the CLI SHALL by default skip the Claude Code skill pointer and command references, because the plugin already provides them. `ocr init` SHALL say so and save the choice as a per-tool override in `.ocr/cli-config.json`; `ocr update` SHALL follow the saved override and not re-detect.
+When the OCR Claude Code plugin (`ocr@aclarify`) is enabled in a Claude settings file (local over project over user), the CLI SHALL skip the Claude Code skill pointer and command references and SHALL name that file. `init` and `update` SHALL detect this on every run and SHALL NOT save it. An explicit `toolOverrides.claude` in `.ocr/cli-config.json` SHALL win.
 
 #### Scenario: Plugin enabled
 
 - **GIVEN** `.claude/settings.json` has `"enabledPlugins": { "ocr@aclarify": true }`
-- **WHEN** user runs `ocr init --tools claude`
+- **WHEN** user runs `ocr init --tools claude`, then `ocr update`
 - **THEN** neither `.claude/skills/ocr/SKILL.md` nor `.claude/commands/ocr/` is written
-- **AND** the CLI prints that the OCR plugin was detected
-- **AND** `.ocr/cli-config.json` saves `toolOverrides.claude` with `skills: false` and `commands: false`
+- **AND** each run prints that the OCR plugin is enabled in `.claude/settings.json`
+- **AND** `.ocr/cli-config.json` gains no `toolOverrides`
+
+#### Scenario: Plugin enabled only for one developer
+
+- **GIVEN** one developer enables the plugin in `~/.claude/settings.json` and commits `.ocr/`
+- **WHEN** a teammate without the plugin runs `ocr update`
+- **THEN** the teammate gets the Claude Code skill pointer and command references
 
 #### Scenario: Plugin covers only Claude Code
 
@@ -119,11 +132,17 @@ When the OCR Claude Code plugin (`ocr@aclarify`) is enabled in `.claude/settings
 - **WHEN** user runs `ocr init --tools claude,cursor`
 - **THEN** the only pointer is `.agents/skills/ocr/SKILL.md`
 
+#### Scenario: Older install gains the plugin
+
+- **GIVEN** an install with `claude` that has `.claude/skills/ocr/SKILL.md` and `.claude/commands/ocr/`
+- **WHEN** the plugin is enabled and user runs `ocr update`
+- **THEN** the CLI reports the pointer as stale and the command directory as provided by the plugin
+
 #### Scenario: User turns the project install back on
 
-- **GIVEN** `toolOverrides.claude` is removed from `.ocr/cli-config.json`, or set to `true` for a surface
+- **GIVEN** the plugin is enabled and `.ocr/cli-config.json` sets `toolOverrides.claude` to `{ "skills": true, "commands": true }`
 - **WHEN** user runs `ocr update`
-- **THEN** the Claude Code surfaces that are not turned off are written
+- **THEN** `.claude/skills/ocr/SKILL.md` and `.claude/commands/ocr/` are written
 
 ### Requirement: Stale Pointer Pruning
 
@@ -135,6 +154,12 @@ The CLI SHALL report OCR-managed skill pointers that the current plan no longer 
 - **WHEN** user runs `ocr init` or `ocr update`
 - **THEN** the pointer is not deleted
 - **AND** the CLI prints a warning naming it and `ocr update --prune`
+
+#### Scenario: Last pointer a tool reads is kept
+
+- **GIVEN** selected tools `codex,cursor`, a foreign `.agents/skills/ocr/SKILL.md`, and an OCR-managed `.claude/skills/ocr/SKILL.md`
+- **WHEN** user runs `ocr update --prune`
+- **THEN** `.claude/skills/ocr/SKILL.md` is kept, because it is the only OCR pointer Cursor can read
 
 #### Scenario: Prune on request
 
