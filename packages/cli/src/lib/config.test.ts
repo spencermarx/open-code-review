@@ -5,6 +5,8 @@ import {
   getHostCapabilities,
   getToolIds,
   DEFAULT_HOST_CAPABILITIES,
+  parseToolsArg,
+  skillPointerPath,
 } from "./config.js";
 
 describe("host capabilities (issue #28)", () => {
@@ -55,5 +57,37 @@ describe("instruction-file mapping (issue #28)", () => {
   it("only the spawnable agentic CLIs declare a vendorBinary", () => {
     const withVendor = AI_TOOLS.filter((t) => t.vendorBinary).map((t) => t.id).sort();
     expect(withVendor).toEqual(["claude", "codex", "gemini", "opencode"]);
+  });
+});
+
+describe("skills directories", () => {
+  it("declares a skills dir only where the vendor documents it", () => {
+    const declared = Object.fromEntries(
+      AI_TOOLS.filter((t) => t.skillsDir).map((t) => [t.id, t.skillsDir]),
+    );
+    expect(declared).toEqual({
+      claude: ".claude/skills",
+      codex: ".agents/skills",
+      cursor: ".agents/skills",
+      gemini: ".agents/skills",
+      "github-copilot": ".agents/skills",
+      opencode: ".agents/skills",
+      agents: ".agents/skills",
+    });
+  });
+
+  it("accepts agents as a tool id, includes it in all, and gives it no commands", () => {
+    expect(parseToolsArg("agents")).toEqual(["agents"]);
+    expect(parseToolsArg("all")).toContain("agents");
+    expect(getToolById("agents")?.commands).toBeUndefined();
+  });
+
+  it("keeps commands for every listed tool", () => {
+    const withoutCommands = AI_TOOLS.filter((t) => !t.commands).map((t) => t.id);
+    expect(withoutCommands).toEqual(["agents"]);
+  });
+
+  it("builds the pointer path inside the skills dir", () => {
+    expect(skillPointerPath(".agents/skills")).toBe(".agents/skills/ocr/SKILL.md");
   });
 });

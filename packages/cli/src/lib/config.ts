@@ -25,7 +25,8 @@ export type AIToolId =
   | "opencode"
   | "qoder"
   | "roo-code"
-  | "windsurf";
+  | "windsurf"
+  | "agents";
 
 /**
  * Command installation strategy:
@@ -51,13 +52,28 @@ export type InstructionFileTarget = {
   format: InstructionFileFormat;
 };
 
+/** Where a tool's OCR command reference files go, and how they are named. */
+export type CommandsConfig = {
+  dir: string;
+  strategy: CommandStrategy;
+};
+
 export type AIToolConfig = {
   id: AIToolId;
   name: string;
   configDir: string;
-  commandsDir: string;
-  skillsDir: string;
-  commandStrategy: CommandStrategy;
+  /**
+   * Where the tool reads slash commands. Omitted ⇒ OCR writes no command
+   * reference files for it (the full commands still go to `.ocr/commands/`).
+   */
+  commands?: CommandsConfig;
+  /**
+   * The project skills directory the tool scans, per its vendor's docs. When
+   * set, OCR writes a thin pointer skill to `<skillsDir>/ocr/SKILL.md`. Tools
+   * that share a directory (most read the vendor-neutral `.agents/skills`)
+   * share one file. Omitted until a vendor confirms support.
+   */
+  skillsDir?: string;
   /**
    * The tool's NATIVE instruction file(s), beyond the universal `AGENTS.md`.
    * Omitted ⇒ the tool reads `AGENTS.md` natively (Codex, OpenCode, Cursor,
@@ -84,25 +100,20 @@ export const AI_TOOLS: AIToolConfig[] = [
     id: "amazon-q",
     name: "Amazon Q Developer",
     configDir: ".aws/amazonq",
-    commandsDir: ".aws/amazonq/commands",
-    skillsDir: ".aws/amazonq/skills",
-    commandStrategy: "subdirectory",
+    commands: { dir: ".aws/amazonq/commands", strategy: "subdirectory" },
   },
   {
     id: "augment",
     name: "Augment (Auggie)",
     configDir: ".augment",
-    commandsDir: ".augment/commands",
-    skillsDir: ".augment/skills",
-    commandStrategy: "subdirectory",
+    commands: { dir: ".augment/commands", strategy: "subdirectory" },
   },
   {
     id: "claude",
     name: "Claude Code",
     configDir: ".claude",
-    commandsDir: ".claude/commands",
+    commands: { dir: ".claude/commands", strategy: "subdirectory" },
     skillsDir: ".claude/skills",
-    commandStrategy: "subdirectory",
     instructionFiles: [{ path: "CLAUDE.md", format: "markdown" }],
     vendorBinary: "claude",
   },
@@ -110,17 +121,14 @@ export const AI_TOOLS: AIToolConfig[] = [
     id: "cline",
     name: "Cline",
     configDir: ".cline",
-    commandsDir: ".cline/commands",
-    skillsDir: ".cline/skills",
-    commandStrategy: "subdirectory",
+    commands: { dir: ".cline/commands", strategy: "subdirectory" },
   },
   {
     id: "codex",
     name: "Codex",
     configDir: ".codex",
-    commandsDir: ".codex/commands",
-    skillsDir: ".codex/skills",
-    commandStrategy: "subdirectory",
+    commands: { dir: ".codex/commands", strategy: "subdirectory" },
+    skillsDir: ".agents/skills",
     // Codex reads AGENTS.md natively — no extra instruction file.
     vendorBinary: "codex",
   },
@@ -128,25 +136,21 @@ export const AI_TOOLS: AIToolConfig[] = [
     id: "continue",
     name: "Continue",
     configDir: ".continue",
-    commandsDir: ".continue/commands",
-    skillsDir: ".continue/skills",
-    commandStrategy: "subdirectory",
+    commands: { dir: ".continue/commands", strategy: "subdirectory" },
   },
   {
     id: "cursor",
     name: "Cursor",
     configDir: ".cursor",
-    commandsDir: ".cursor/commands",
-    skillsDir: ".cursor/skills",
-    commandStrategy: "subdirectory",
+    commands: { dir: ".cursor/commands", strategy: "subdirectory" },
+    skillsDir: ".agents/skills",
   },
   {
     id: "gemini",
     name: "Gemini CLI",
     configDir: ".gemini",
-    commandsDir: ".gemini/commands",
-    skillsDir: ".gemini/skills",
-    commandStrategy: "subdirectory",
+    commands: { dir: ".gemini/commands", strategy: "subdirectory" },
+    skillsDir: ".agents/skills",
     instructionFiles: [{ path: "GEMINI.md", format: "markdown" }],
     vendorBinary: "gemini",
   },
@@ -154,9 +158,8 @@ export const AI_TOOLS: AIToolConfig[] = [
     id: "github-copilot",
     name: "GitHub Copilot",
     configDir: ".github",
-    commandsDir: ".github/commands",
-    skillsDir: ".github/skills",
-    commandStrategy: "subdirectory",
+    commands: { dir: ".github/commands", strategy: "subdirectory" },
+    skillsDir: ".agents/skills",
     instructionFiles: [
       { path: ".github/copilot-instructions.md", format: "markdown" },
     ],
@@ -165,17 +168,14 @@ export const AI_TOOLS: AIToolConfig[] = [
     id: "kilo-code",
     name: "Kilo Code",
     configDir: ".kilocode",
-    commandsDir: ".kilocode/commands",
-    skillsDir: ".kilocode/skills",
-    commandStrategy: "subdirectory",
+    commands: { dir: ".kilocode/commands", strategy: "subdirectory" },
   },
   {
     id: "opencode",
     name: "OpenCode",
     configDir: ".opencode",
-    commandsDir: ".opencode/commands",
-    skillsDir: ".opencode/skills",
-    commandStrategy: "subdirectory",
+    commands: { dir: ".opencode/commands", strategy: "subdirectory" },
+    skillsDir: ".agents/skills",
     // OpenCode reads AGENTS.md natively — no extra instruction file.
     vendorBinary: "opencode",
   },
@@ -183,28 +183,43 @@ export const AI_TOOLS: AIToolConfig[] = [
     id: "qoder",
     name: "Qoder",
     configDir: ".qoder",
-    commandsDir: ".qoder/commands",
-    skillsDir: ".qoder/skills",
-    commandStrategy: "subdirectory",
+    commands: { dir: ".qoder/commands", strategy: "subdirectory" },
   },
   {
     id: "roo-code",
     name: "RooCode",
     configDir: ".roo",
-    commandsDir: ".roo/commands",
-    skillsDir: ".roo/skills",
-    commandStrategy: "subdirectory",
+    commands: { dir: ".roo/commands", strategy: "subdirectory" },
   },
   {
     id: "windsurf",
     name: "Windsurf",
     configDir: ".windsurf",
-    commandsDir: ".windsurf/workflows",
-    skillsDir: ".windsurf/skills",
-    commandStrategy: "flat-prefixed",
+    commands: { dir: ".windsurf/workflows", strategy: "flat-prefixed" },
     instructionFiles: [{ path: ".windsurfrules", format: "plaintext" }],
   },
+  {
+    // For agents OCR does not list that scan the vendor-neutral skills root.
+    // Same id as OpenSpec's equivalent target. No commands, no extra
+    // instruction file: the universal AGENTS.md is always written.
+    id: "agents",
+    name: "Other agents (.agents/skills)",
+    configDir: ".agents",
+    skillsDir: ".agents/skills",
+  },
 ];
+
+/**
+ * First body line of every OCR-generated skill pointer. It marks the file as
+ * OCR-managed: a `SKILL.md` without it belongs to someone else and is never
+ * overwritten or treated as an OCR install.
+ */
+export const SKILL_POINTER_MARKER = "This skill is managed by Open Code Review.";
+
+/** Project-relative path of the pointer skill in a skills directory. */
+export function skillPointerPath(skillsDir: string): string {
+  return `${skillsDir}/ocr/SKILL.md`;
+}
 
 export function getToolById(id: AIToolId): AIToolConfig | undefined {
   return AI_TOOLS.find((tool) => tool.id === id);

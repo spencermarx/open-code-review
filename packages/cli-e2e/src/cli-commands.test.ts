@@ -6,7 +6,7 @@
  * stdout content, and filesystem side effects.
  */
 
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, it, expect, afterAll } from "vitest";
 import { spawnCli } from "./helpers/spawn-cli.js";
@@ -85,6 +85,68 @@ describe("CLI smoke tests", () => {
       expect(result.exitCode).toBe(0);
       expect(existsSync(resolve(project.dir, ".ocr"))).toBe(true);
       expect(existsSync(resolve(project.dir, ".ocr", "skills"))).toBe(true);
+    });
+  });
+
+  describe("skill pointers", () => {
+    const pointerIn = (dir: string, skillsDir: string) =>
+      resolve(dir, skillsDir, "ocr", "SKILL.md");
+
+    it("ocr init --tools codex,claude writes each tool's pointer and keeps commands", async () => {
+      const project = tracked(createTempProject());
+
+      const result = await spawnCli(["init", "--tools", "codex,claude"], {
+        cwd: project.dir,
+      });
+
+      expect(result.exitCode).toBe(0);
+      expect(readFileSync(pointerIn(project.dir, ".agents/skills"), "utf-8")).toContain(
+        "`.ocr/skills/SKILL.md` at the repository root",
+      );
+      expect(existsSync(pointerIn(project.dir, ".claude/skills"))).toBe(true);
+      expect(existsSync(resolve(project.dir, ".codex", "commands", "ocr", "review.md"))).toBe(true);
+      expect(result.stdout.split("Next steps:")[1] ?? "").toContain("/ocr:review");
+    });
+
+    it("ocr init --tools agents writes the pointer and no command references", async () => {
+      const project = tracked(createTempProject());
+
+      const result = await spawnCli(["init", "--tools", "agents"], {
+        cwd: project.dir,
+      });
+
+      expect(result.exitCode).toBe(0);
+      expect(existsSync(pointerIn(project.dir, ".agents/skills"))).toBe(true);
+      expect(existsSync(resolve(project.dir, ".agents", "commands"))).toBe(false);
+      const nextSteps = result.stdout.split("Next steps:")[1] ?? "";
+      expect(nextSteps).toContain("review my changes");
+      expect(nextSteps).not.toContain("/ocr:review");
+    });
+
+    it("ocr update adds the pointer to an install that predates it", async () => {
+      const project = tracked(createTempProject());
+      await spawnCli(["init", "--tools", "claude"], { cwd: project.dir });
+      const pointer = pointerIn(project.dir, ".claude/skills");
+      const fresh = readFileSync(pointer, "utf-8");
+      // Simulate an install made before pointers existed.
+      rmSync(pointer);
+
+      const dryRun = await spawnCli(["update", "--dry-run"], { cwd: project.dir });
+      const result = await spawnCli(["update"], { cwd: project.dir });
+
+      expect(dryRun.stdout.split("Preserved (not modified):")[0] ?? "").toContain(
+        ".claude/skills/ocr/SKILL.md (skill pointer)",
+      );
+      expect(result.exitCode).toBe(0);
+      expect(readFileSync(pointer, "utf-8")).toBe(fresh);
+    });
+
+    it("ocr init --help lists the valid tool ids", async () => {
+      const result = await spawnCli(["init", "--help"]);
+
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout).toContain("agents");
+      expect(result.stdout).toContain("claude");
     });
   });
 

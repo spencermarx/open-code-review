@@ -147,22 +147,25 @@ ocr state sync                      # Rebuild state from filesystem
 
 `ocr init` detects and configures all of these automatically:
 
-| Tool | Config Directory |
-|------|------------------|
-| Amazon Q Developer | `.aws/amazonq/` |
-| Augment (Auggie) | `.augment/` |
-| Claude Code | `.claude/` |
-| Cline | `.cline/` |
-| Codex | `.codex/` |
-| Continue | `.continue/` |
-| Cursor | `.cursor/` |
-| Gemini CLI | `.gemini/` |
-| GitHub Copilot | `.github/` |
-| Kilo Code | `.kilocode/` |
-| OpenCode | `.opencode/` |
-| Qoder | `.qoder/` |
-| RooCode | `.roo/` |
-| Windsurf | `.windsurf/` |
+| Tool | Config Directory | Skill installed to |
+|------|------------------|--------------------|
+| Amazon Q Developer | `.aws/amazonq/` | — |
+| Augment (Auggie) | `.augment/` | — |
+| Claude Code | `.claude/` | `.claude/skills/ocr/` |
+| Cline | `.cline/` | — |
+| Codex | `.codex/` | `.agents/skills/ocr/` |
+| Continue | `.continue/` | — |
+| Cursor | `.cursor/` | `.agents/skills/ocr/` |
+| Gemini CLI | `.gemini/` | `.agents/skills/ocr/` |
+| GitHub Copilot | `.github/` | `.agents/skills/ocr/` |
+| Kilo Code | `.kilocode/` | — |
+| OpenCode | `.opencode/` | `.agents/skills/ocr/` |
+| Qoder | `.qoder/` | — |
+| RooCode | `.roo/` | — |
+| Windsurf | `.windsurf/` | — |
+| Other agents (`--tools agents`) | `.agents/` | `.agents/skills/ocr/` |
+
+Where a tool scans a skills directory, OCR writes a small `ocr/SKILL.md` there that points the agent at `.ocr/skills/SKILL.md`, so the agent can load OCR without a slash command. Tools that share a directory share one file. `agents` is for agents not listed here that read `.agents/skills/`; it installs no slash commands.
 
 ## Updating
 

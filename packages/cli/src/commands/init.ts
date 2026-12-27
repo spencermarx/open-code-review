@@ -4,6 +4,7 @@ import chalk from "chalk";
 import ora from "ora";
 import {
   AI_TOOLS,
+  getToolIds,
   parseToolsArg,
   type AIToolConfig,
   type AIToolId,
@@ -11,6 +12,7 @@ import {
 import {
   installForTool,
   detectInstalledTools,
+  findStaleSkillPointers,
   type InstallResult,
 } from "../lib/installer.js";
 import {
@@ -29,7 +31,10 @@ import {
 
 export const initCommand = new Command("init")
   .description("Set up OCR for AI coding environments")
-  .option("-t, --tools <tools>", 'Comma-separated tool IDs or "all"')
+  .option(
+    "-t, --tools <tools>",
+    `Comma-separated tool IDs or "all" (${getToolIds().join(", ")})`,
+  )
   .option("--no-inject", "Skip injecting instructions into project instruction files (AGENTS.md + each tool's native file)")
   .action(async (options: { tools?: string; inject: boolean }) => {
     printBanner();
@@ -133,13 +138,27 @@ export const initCommand = new Command("init")
     }
 
     // Display warnings from preservation failures (relevant for re-init scenarios)
-    const allWarnings = results.flatMap((r) => r.warnings ?? []);
+    // Tools sharing a skills dir report the same pointer warning once.
+    const allWarnings = [...new Set(results.flatMap((r) => r.warnings ?? []))];
     if (allWarnings.length > 0) {
       console.log();
       console.error(chalk.yellow("⚠ Warnings:"));
       for (const warning of allWarnings) {
         console.error(`  ${chalk.yellow("⚠")} ${warning}`);
       }
+    }
+
+    const stalePointers = findStaleSkillPointers(
+      targetDir,
+      AI_TOOLS,
+      successful.map((r) => r.tool.id),
+    );
+    for (const path of stalePointers) {
+      console.log(
+        chalk.yellow(
+          `  ⚠ ${path} is an OCR skill pointer that no selected tool uses — delete it if unwanted`,
+        ),
+      );
     }
 
     if (options.inject && successful.length > 0) {
@@ -177,8 +196,13 @@ export const initCommand = new Command("init")
       ),
     );
     console.log();
+    // Command-less installs (just `agents`) get no slash commands; the agent
+    // picks up the `ocr` skill from its skills directory instead.
+    const hasCommands = successful.some((r) => r.tool.commands);
     console.log(
-      `  ${chalk.cyan("2.")} Run ${chalk.yellow("/ocr:review")} in your IDE to start a code review.`,
+      hasCommands
+        ? `  ${chalk.cyan("2.")} Run ${chalk.yellow("/ocr:review")} in your IDE to start a code review.`
+        : `  ${chalk.cyan("2.")} Ask your agent to ${chalk.yellow("review my changes")} — it loads the ${chalk.yellow("ocr")} skill.`,
     );
     console.log();
     console.log(
