@@ -61,18 +61,18 @@ describe("instruction-file mapping (issue #28)", () => {
 });
 
 describe("skills directories", () => {
-  it("declares a skills dir only where the vendor documents it", () => {
+  it("declares every skills dir the vendor documents, and none otherwise", () => {
     const declared = Object.fromEntries(
-      AI_TOOLS.filter((t) => t.skillsDir).map((t) => [t.id, t.skillsDir]),
+      AI_TOOLS.filter((t) => t.skillsDirs).map((t) => [t.id, t.skillsDirs]),
     );
     expect(declared).toEqual({
-      claude: ".claude/skills",
-      codex: ".agents/skills",
-      cursor: ".agents/skills",
-      gemini: ".agents/skills",
-      "github-copilot": ".agents/skills",
-      opencode: ".agents/skills",
-      agents: ".agents/skills",
+      claude: [".claude/skills"],
+      codex: [".agents/skills"],
+      cursor: [".agents/skills", ".cursor/skills", ".claude/skills", ".codex/skills"],
+      gemini: [".agents/skills", ".gemini/skills"],
+      "github-copilot": [".agents/skills", ".github/skills", ".claude/skills"],
+      opencode: [".agents/skills", ".opencode/skills", ".claude/skills"],
+      agents: [".agents/skills"],
     });
   });
 

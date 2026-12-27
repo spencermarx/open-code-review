@@ -10,13 +10,13 @@ import {
   type AIToolId,
 } from "../lib/config.js";
 import {
-  installForTool,
+  installTools,
   defaultSelectedToolIds,
   findStaleSkillPointers,
   formatStalePointerWarnings,
-  installSkillPointers,
-  type InstallResult,
+  plannedSkillPointers,
 } from "../lib/installer.js";
+import { isOcrPluginEnabled, PLUGIN_OVERRIDE } from "../lib/claude-plugin.js";
 import {
   injectIntoProjectFiles,
   findStaleInstructionFiles,
@@ -25,7 +25,9 @@ import {
 import { printBanner } from "../lib/banner.js";
 import {
   getConfiguredToolIds,
+  getToolOverrides,
   setConfiguredToolIds,
+  setToolOverrides,
   stampCliVersion,
 } from "../lib/cli-config.js";
 import { CLI_VERSION } from "../lib/version.js";
@@ -109,24 +111,24 @@ export const initCommand = new Command("init")
     console.log();
     const spinner = ora("Installing OCR...").start();
 
-    const results: InstallResult[] = [];
-    for (const tool of selectedTools) {
-      spinner.text = `Installing for ${tool.name}...`;
-      const result = installForTool(tool, targetDir);
-      results.push(result);
-    }
+    // Claude Code already has the skill and commands when the OCR plugin is
+    // enabled. A saved choice wins; otherwise detect, say so, and save it.
+    const overrides = { ...getToolOverrides(targetDir) };
+    const pluginDetected =
+      selectedTools.some((t) => t.id === "claude") &&
+      overrides.claude === undefined &&
+      isOcrPluginEnabled(targetDir);
+    if (pluginDetected) overrides.claude = PLUGIN_OVERRIDE;
+
+    spinner.text = "Installing for selected tools...";
+    const install = installTools(targetDir, selectedTools, { overrides });
+    const results = install.results;
+    const pointers = install.pointers;
 
     spinner.stop();
 
     const successful = results.filter((r) => r.success);
     const failed = results.filter((r) => !r.success);
-
-    // One pointer per skills directory, after the per-tool installs. A pointer
-    // problem is a warning; it never fails a tool.
-    const pointers = installSkillPointers(
-      targetDir,
-      successful.map((r) => r.tool),
-    );
 
     if (successful.length > 0) {
       console.log(chalk.green("✓ OCR installed successfully"));
@@ -139,9 +141,23 @@ export const initCommand = new Command("init")
         console.log(`  ${chalk.green("✓")} ${path}`);
       }
 
+      if (pluginDetected) {
+        console.log(
+          chalk.dim(
+            "  OCR Claude Code plugin detected — skipping the project skill and commands for Claude Code.",
+          ),
+        );
+        console.log(
+          chalk.dim(
+            "  Saved as toolOverrides.claude in .ocr/cli-config.json; remove it to install them anyway.",
+          ),
+        );
+      }
+
       // Save configured tools and stamp CLI version for drift detection
       const successfulToolIds = successful.map((r) => r.tool.id);
       setConfiguredToolIds(targetDir, successfulToolIds);
+      setToolOverrides(targetDir, overrides);
       stampCliVersion(targetDir, CLI_VERSION);
     }
 
@@ -154,10 +170,7 @@ export const initCommand = new Command("init")
     }
 
     // Preservation and skill-pointer warnings (relevant for re-init scenarios)
-    const allWarnings = [
-      ...results.flatMap((r) => r.warnings ?? []),
-      ...pointers.warnings,
-    ];
+    const allWarnings = [...install.warnings, ...pointers.warnings];
     if (allWarnings.length > 0) {
       console.log();
       console.error(chalk.yellow("⚠ Warnings:"));
@@ -169,7 +182,7 @@ export const initCommand = new Command("init")
     const stalePointers = findStaleSkillPointers(
       targetDir,
       AI_TOOLS,
-      selectedTools.map((t) => t.id),
+      plannedSkillPointers(selectedTools, overrides),
     );
     for (const warning of formatStalePointerWarnings(stalePointers)) {
       console.log(chalk.yellow(`  ⚠ ${warning}`));

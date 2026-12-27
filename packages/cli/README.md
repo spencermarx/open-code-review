@@ -147,25 +147,29 @@ ocr state sync                      # Rebuild state from filesystem
 
 `ocr init` detects and configures all of these automatically:
 
-| Tool | Config Directory | Skill installed to |
-|------|------------------|--------------------|
+| Tool | Config Directory | Skills directories it reads |
+|------|------------------|-----------------------------|
 | Amazon Q Developer | `.aws/amazonq/` | — |
 | Augment (Auggie) | `.augment/` | — |
-| Claude Code | `.claude/` | `.claude/skills/ocr/` |
+| Claude Code | `.claude/` | `.claude/skills/` |
 | Cline | `.cline/` | — |
-| Codex | `.codex/` | `.agents/skills/ocr/` |
+| Codex | `.codex/` | `.agents/skills/` |
 | Continue | `.continue/` | — |
-| Cursor | `.cursor/` | `.agents/skills/ocr/` |
-| Gemini CLI | `.gemini/` | `.agents/skills/ocr/` |
-| GitHub Copilot | `.github/` | `.agents/skills/ocr/` |
+| Cursor | `.cursor/` | `.agents/skills/`, `.cursor/skills/`, `.claude/skills/`, `.codex/skills/` |
+| Gemini CLI | `.gemini/` | `.agents/skills/`, `.gemini/skills/` |
+| GitHub Copilot | `.github/` | `.agents/skills/`, `.github/skills/`, `.claude/skills/` |
 | Kilo Code | `.kilocode/` | — |
-| OpenCode | `.opencode/` | `.agents/skills/ocr/` |
+| OpenCode | `.opencode/` | `.agents/skills/`, `.opencode/skills/`, `.claude/skills/` |
 | Qoder | `.qoder/` | — |
 | RooCode | `.roo/` | — |
 | Windsurf | `.windsurf/` | — |
-| Other agents (`--tools agents`) | `.agents/` | `.agents/skills/ocr/` |
+| Other agents (`--tools agents`) | `.agents/` | `.agents/skills/` |
 
-Where a tool scans a skills directory, OCR writes a small `ocr/SKILL.md` there that points the agent at `.ocr/skills/SKILL.md`, so the agent can load OCR without a slash command. Tools that share a directory share one file. `agents` is for agents not listed here that read `.agents/skills/`; it installs no slash commands.
+OCR writes a small `ocr/SKILL.md` pointer to `.ocr/skills/SKILL.md` into the **fewest** of these directories that reach every tool you selected, so the agent can load OCR without a slash command and no tool sees the skill twice: Claude Code + Cursor get only `.claude/skills/`, Codex + Cursor only `.agents/skills/`, and Claude Code + Codex get one in each. `agents` is for agents not listed here that read `.agents/skills/`; it installs no slash commands.
+
+If the OCR Claude Code plugin is enabled (`ocr@aclarify` in `enabledPlugins` of `.claude/settings.json`, `.claude/settings.local.json` or `~/.claude/settings.json`), `ocr init` skips the Claude Code skill and commands, which the plugin already provides, and saves that as `toolOverrides.claude` in `.ocr/cli-config.json`. Delete the entry to install them anyway.
+
+`ocr update` rewrites only files whose content changed. It reports OCR pointers that no selected tool needs any more; `ocr update --prune` removes them. `--commands`, `--skills` and `--inject` limit the update to commands, skills (with their pointers) or instruction files.
 
 ## Updating
 

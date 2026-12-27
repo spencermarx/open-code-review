@@ -68,19 +68,20 @@ export type AIToolConfig = {
    *
    * Omitting it also marks the entry as a target with a shared root (today
    * only `agents`, whose `.agents/` also holds rules and subagents): it is
-   * pre-selected by other content in its `skillsDir` rather than by
+   * pre-selected by other content in its skills directory rather than by
    * `configDir`, and a legacy `ocr update` adopts it only through a pointer
    * OCR owns that no adopted tool accounts for. See `detectInstalledTools` /
    * `resolveToolsToUpdate`.
    */
   commands?: CommandsConfig;
   /**
-   * The project skills directory the tool scans, per its vendor's docs. When
-   * set, OCR writes a thin pointer skill to `<skillsDir>/ocr/SKILL.md`. Tools
-   * that share a directory (most read the vendor-neutral `.agents/skills`)
-   * share one file. Omitted until a vendor confirms support.
+   * Every project skills directory the tool scans, per its vendor's docs
+   * (as of 2026-12-27), preferred directory first. The planner writes the
+   * fewest `<dir>/ocr/SKILL.md` pointers that reach every selected tool, so
+   * listing all of them is what lets one file serve several tools. Omitted
+   * until a vendor confirms support.
    */
-  skillsDir?: string;
+  skillsDirs?: readonly string[];
   /**
    * The tool's NATIVE instruction file(s), beyond the universal `AGENTS.md`.
    * Omitted ⇒ the tool reads `AGENTS.md` natively (Codex, OpenCode, Cursor,
@@ -120,7 +121,7 @@ export const AI_TOOLS: AIToolConfig[] = [
     name: "Claude Code",
     configDir: ".claude",
     commands: { dir: ".claude/commands", strategy: "subdirectory" },
-    skillsDir: ".claude/skills",
+    skillsDirs: [".claude/skills"],
     instructionFiles: [{ path: "CLAUDE.md", format: "markdown" }],
     vendorBinary: "claude",
   },
@@ -135,7 +136,7 @@ export const AI_TOOLS: AIToolConfig[] = [
     name: "Codex",
     configDir: ".codex",
     commands: { dir: ".codex/commands", strategy: "subdirectory" },
-    skillsDir: ".agents/skills",
+    skillsDirs: [".agents/skills"],
     // Codex reads AGENTS.md natively — no extra instruction file.
     vendorBinary: "codex",
   },
@@ -150,14 +151,14 @@ export const AI_TOOLS: AIToolConfig[] = [
     name: "Cursor",
     configDir: ".cursor",
     commands: { dir: ".cursor/commands", strategy: "subdirectory" },
-    skillsDir: ".agents/skills",
+    skillsDirs: [".agents/skills", ".cursor/skills", ".claude/skills", ".codex/skills"],
   },
   {
     id: "gemini",
     name: "Gemini CLI",
     configDir: ".gemini",
     commands: { dir: ".gemini/commands", strategy: "subdirectory" },
-    skillsDir: ".agents/skills",
+    skillsDirs: [".agents/skills", ".gemini/skills"],
     instructionFiles: [{ path: "GEMINI.md", format: "markdown" }],
     vendorBinary: "gemini",
   },
@@ -166,7 +167,7 @@ export const AI_TOOLS: AIToolConfig[] = [
     name: "GitHub Copilot",
     configDir: ".github",
     commands: { dir: ".github/commands", strategy: "subdirectory" },
-    skillsDir: ".agents/skills",
+    skillsDirs: [".agents/skills", ".github/skills", ".claude/skills"],
     instructionFiles: [
       { path: ".github/copilot-instructions.md", format: "markdown" },
     ],
@@ -182,7 +183,7 @@ export const AI_TOOLS: AIToolConfig[] = [
     name: "OpenCode",
     configDir: ".opencode",
     commands: { dir: ".opencode/commands", strategy: "subdirectory" },
-    skillsDir: ".agents/skills",
+    skillsDirs: [".agents/skills", ".opencode/skills", ".claude/skills"],
     // OpenCode reads AGENTS.md natively — no extra instruction file.
     vendorBinary: "opencode",
   },
@@ -212,7 +213,7 @@ export const AI_TOOLS: AIToolConfig[] = [
     id: "agents",
     name: "Other agents (.agents/skills)",
     configDir: ".agents",
-    skillsDir: ".agents/skills",
+    skillsDirs: [".agents/skills"],
   },
 ];
 

@@ -2,6 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import chalk from "chalk";
 import type { AIToolId } from "./config";
+import type { ToolOverrides } from "./install-plan";
 
 /**
  * CLI configuration stored in .ocr/cli-config.json
@@ -10,6 +11,12 @@ import type { AIToolId } from "./config";
 export type CLIConfig = {
   /** Tools the user has chosen to configure OCR for */
   configuredTools: AIToolId[];
+  /**
+   * Per-tool surface switches, e.g. `{ "claude": { "skills": false,
+   * "commands": false } }` when the OCR Claude Code plugin already provides
+   * them. `ocr init` fills it from detection; `ocr update` only reads it.
+   */
+  toolOverrides?: ToolOverrides;
   /** Version of the CLI that created this config */
   cliVersion?: string;
   /** Timestamp of last update */
@@ -82,6 +89,26 @@ export function setConfiguredToolIds(
     ...existing,
     configuredTools: toolIds,
   });
+}
+
+/** Saved per-tool surface overrides, or none. */
+export function getToolOverrides(targetDir: string): ToolOverrides {
+  return loadCliConfig(targetDir)?.toolOverrides ?? {};
+}
+
+/** Save per-tool surface overrides; an empty map removes the key. */
+export function setToolOverrides(
+  targetDir: string,
+  overrides: ToolOverrides,
+): boolean {
+  const { toolOverrides: _previous, ...existing } =
+    loadCliConfig(targetDir) ?? { configuredTools: [] };
+  return saveCliConfig(
+    targetDir,
+    Object.keys(overrides).length > 0
+      ? { ...existing, toolOverrides: overrides }
+      : existing,
+  );
 }
 
 // ── Version stamping ──

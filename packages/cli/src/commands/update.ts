@@ -4,16 +4,15 @@ import ora from "ora";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { AI_TOOLS } from "../lib/config.js";
-import { COMMAND_NAMING } from "../lib/install-plan.js";
 import {
-  installForTool,
+  installTools,
+  loadCanonicalSources,
+  planForScope,
   resolveToolsToUpdate,
-  plannedSkillPointers,
-  isForeignSkillPointer,
-  installSkillPointers,
+  describePlan,
   findStaleSkillPointers,
   formatStalePointerWarnings,
-  type InstallResult,
+  pruneSkillPointers,
 } from "../lib/installer.js";
 import {
   injectIntoProjectFiles,
@@ -23,7 +22,11 @@ import {
 } from "../lib/injector.js";
 import { ensureGitignore } from "../lib/gitignore.js";
 import { requireOcrSetup } from "../lib/guards.js";
-import { getConfiguredToolIds, stampCliVersion } from "../lib/cli-config.js";
+import {
+  getConfiguredToolIds,
+  getToolOverrides,
+  stampCliVersion,
+} from "../lib/cli-config.js";
 import { CLI_VERSION } from "../lib/version.js";
 
 type UpdateOptions = {
@@ -31,17 +34,19 @@ type UpdateOptions = {
   skills?: boolean;
   inject?: boolean;
   dryRun?: boolean;
+  prune?: boolean;
 };
 
 export const updateCommand = new Command("update")
   .description("Update OCR assets after package upgrade")
-  .option("--commands", "Update only commands/workflows")
+  .option("--commands", "Update only commands (.ocr/commands/ and each tool's command references)")
   .option(
     "--skills",
-    "Update only skills (includes templates, references, assets)",
+    "Update only skills (.ocr/skills/ and the skill pointers)",
   )
   .option("--inject", "Update only instruction-file injection (AGENTS.md + each tool's native file)")
   .option("--dry-run", "Preview changes without modifying files")
+  .option("--prune", "Remove OCR skill pointers that no selected tool needs any more")
   .action(async (options: UpdateOptions) => {
     const targetDir = process.cwd();
 
@@ -83,75 +88,76 @@ export const updateCommand = new Command("update")
     }
     console.log();
 
-    // Update commands/skills (--commands or --skills both trigger this)
-    if (updateCommands || updateSkills) {
+    // Commands and skills come from one plan, filtered by the surface flags:
+    // --commands → .ocr/commands/ + command references,
+    // --skills   → .ocr/skills/ + skill pointers.
+    const overrides = getToolOverrides(targetDir);
+    const scope = { commands: updateCommands, skills: updateSkills };
+    if (scope.commands || scope.skills) {
+      let plan;
+      try {
+        plan = planForScope(toolsToUpdate, loadCanonicalSources(), overrides, scope);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "unknown error";
+        console.error(chalk.red(`  ✗ Could not read the packaged OCR sources: ${msg}`));
+        process.exit(1);
+      }
+      const stalePointers = scope.skills
+        ? findStaleSkillPointers(
+            targetDir,
+            AI_TOOLS,
+            plan.filter((a) => a.surface === "skill-pointer").map((a) => a.path),
+          )
+        : [];
+
       if (options.dryRun) {
         console.log(chalk.dim("  Would update:"));
-        console.log(chalk.dim("    • .ocr/skills/SKILL.md (main skill)"));
-        console.log(
-          chalk.dim("    • .ocr/skills/references/ (except reviewers/)"),
-        );
-        console.log(chalk.dim("    • .ocr/skills/assets/reviewer-template.md"));
-        for (const path of plannedSkillPointers(toolsToUpdate)) {
-          const note = isForeignSkillPointer(targetDir, path)
-            ? "not written by OCR — will be left untouched"
-            : "skill pointer";
-          console.log(chalk.dim(`    • ${path} (${note})`));
+        if (scope.skills) {
+          console.log(chalk.dim("    • .ocr/skills/SKILL.md (main skill)"));
+          console.log(
+            chalk.dim("    • .ocr/skills/references/ (except reviewers/)"),
+          );
+          console.log(chalk.dim("    • .ocr/skills/assets/reviewer-template.md"));
         }
-        const staleDry = findStaleSkillPointers(
-          targetDir,
-          AI_TOOLS,
-          toolsToUpdate.map((t) => t.id),
-        );
-        for (const warning of formatStalePointerWarnings(staleDry)) {
-          console.log(chalk.dim(`    • ${warning}`));
+        if (scope.commands) {
+          console.log(chalk.dim("    • .ocr/commands/ (full commands)"));
+        }
+        for (const line of describePlan(targetDir, plan)) {
+          console.log(chalk.dim(`    • ${line}`));
+        }
+        for (const path of stalePointers) {
+          const verb = options.prune ? "would remove" : "stale, kept (use --prune)";
+          console.log(chalk.dim(`    • ${path} (${verb})`));
         }
         console.log(chalk.dim("  Preserved (not modified):"));
         console.log(chalk.dim("    • .ocr/config.yaml"));
         console.log(
           chalk.dim("    • .ocr/skills/references/reviewers/ (all reviewers)"),
         );
-        for (const tool of toolsToUpdate) {
-          if (!tool.commands) continue;
-          const { pattern } = COMMAND_NAMING[tool.commands.strategy];
-          console.log(
-            chalk.dim(`    • ${tool.commands.dir}/${pattern} (commands)`),
-          );
-        }
         console.log();
       } else {
         const spinner = ora("Updating OCR commands and skills...").start();
-
-        const results: InstallResult[] = [];
-        for (const tool of toolsToUpdate) {
-          spinner.text = `Updating ${tool.name}...`;
-          const result = installForTool(tool, targetDir);
-          results.push(result);
-        }
+        const install = installTools(targetDir, toolsToUpdate, { scope, overrides });
 
         // Refresh managed .gitignore block
         ensureGitignore(join(targetDir, ".ocr"));
 
         spinner.stop();
 
-        const successful = results.filter((r) => r.success);
-        const failed = results.filter((r) => !r.success);
-
-        // One pointer per skills directory; a problem with it is a warning.
-        const pointers = installSkillPointers(
-          targetDir,
-          successful.map((r) => r.tool),
-        );
+        const successful = install.results.filter((r) => r.success);
+        const failed = install.results.filter((r) => !r.success);
 
         if (successful.length > 0) {
           console.log(chalk.green("  ✓ Commands and skills updated"));
-          console.log(
-            chalk.dim("    Including: SKILL.md, references/, assets/"),
-          );
+          if (scope.skills) {
+            console.log(
+              chalk.dim("    Including: SKILL.md, references/, assets/"),
+            );
+          }
           for (const result of successful) {
             console.log(`    ${chalk.green("✓")} ${result.tool.name}`);
           }
-          for (const path of pointers.written) {
+          for (const path of install.pointers.written) {
             console.log(`    ${chalk.green("✓")} ${path}`);
           }
         }
@@ -166,10 +172,18 @@ export const updateCommand = new Command("update")
           }
         }
 
-        // Preservation and skill-pointer warnings
+        const pruned = options.prune
+          ? pruneSkillPointers(targetDir, stalePointers)
+          : { removed: [], warnings: [] };
+        for (const path of pruned.removed) {
+          console.log(`    ${chalk.green("✓")} removed ${path}`);
+        }
+
+        // Preservation, skill-pointer and prune warnings
         const allWarnings = [
-          ...results.flatMap((r) => r.warnings ?? []),
-          ...pointers.warnings,
+          ...install.warnings,
+          ...install.pointers.warnings,
+          ...pruned.warnings,
         ];
         if (allWarnings.length > 0) {
           console.log();
@@ -179,13 +193,10 @@ export const updateCommand = new Command("update")
           }
         }
 
-        const stalePointers = findStaleSkillPointers(
-          targetDir,
-          AI_TOOLS,
-          toolsToUpdate.map((t) => t.id),
-        );
-        for (const warning of formatStalePointerWarnings(stalePointers)) {
-          console.log(chalk.yellow(`  ⚠ ${warning}`));
+        if (!options.prune) {
+          for (const warning of formatStalePointerWarnings(stalePointers)) {
+            console.log(chalk.yellow(`  ⚠ ${warning}`));
+          }
         }
 
         console.log();

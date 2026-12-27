@@ -16,6 +16,19 @@ import {
   type CommandStrategy,
 } from "./config.js";
 
+/** Per-tool surface switches saved in `.ocr/cli-config.json` (`toolOverrides`). */
+export type SurfaceToggles = { commands?: boolean; skills?: boolean };
+export type ToolOverrides = Partial<Record<AIToolId, SurfaceToggles>>;
+
+/** Is `surface` turned on for `tool` (on unless an override sets it false)? */
+export function surfaceEnabled(
+  overrides: ToolOverrides,
+  tool: AIToolConfig,
+  surface: keyof SurfaceToggles,
+): boolean {
+  return overrides[tool.id]?.[surface] !== false;
+}
+
 /** The kinds of pointer OCR writes into a tool's directories. */
 export type Surface = "command-reference" | "skill-pointer";
 
@@ -95,11 +108,30 @@ This command is managed by Open Code Review.
 }
 
 /**
- * The thin pointer skill written to `<skillsDir>/ocr/SKILL.md`. The
- * frontmatter is copied verbatim from the packaged SKILL.md, so `name`,
- * `description` and `metadata.version` never drift; the body defers to the
- * single source of truth in `.ocr/skills/SKILL.md`. The body reuses the
- * source's line ending so the file is never mixed CRLF/LF.
+ * Keep only the given top-level keys of a YAML frontmatter block, verbatim
+ * (a key's indented continuation lines, e.g. a `description: |` block, stay
+ * with it). Avoids a YAML round-trip that could reformat the values.
+ */
+function pickFrontmatterKeys(frontmatter: string, keys: readonly string[], eol: string): string {
+  const lines = frontmatter.split(/\r?\n/);
+  const inner = lines.slice(1, lines.lastIndexOf("---"));
+  const kept: string[] = [];
+  let keep = false;
+  for (const line of inner) {
+    const key = /^([A-Za-z_][\w-]*):/.exec(line)?.[1];
+    if (key !== undefined) keep = keys.includes(key);
+    if (keep) kept.push(line);
+  }
+  return ["---", ...kept, "---", ""].join(eol);
+}
+
+/**
+ * The thin pointer skill written to `<skillsDir>/ocr/SKILL.md`. Its
+ * frontmatter keeps only `name` and `description` from the packaged SKILL.md,
+ * the two fields skill discovery needs, so the pointer does not change when a
+ * release bumps `metadata.version`. The body defers to the single source of
+ * truth in `.ocr/skills/SKILL.md` and reuses the source's line ending so the
+ * file is never mixed CRLF/LF.
  *
  * The target is given both from the project root and relative to the pointer,
  * because OCR installs into the directory `ocr init` ran in, which need not be
@@ -113,8 +145,8 @@ export function generateSkillPointer(
   if (!match) {
     throw new Error("Packaged SKILL.md has no frontmatter block");
   }
-  const frontmatter = match[0];
-  const eol = frontmatter.endsWith("\r\n") ? "\r\n" : "\n";
+  const eol = match[0].endsWith("\r\n") ? "\r\n" : "\n";
+  const frontmatter = pickFrontmatterKeys(match[0], ["name", "description"], eol);
   const relative = posix.relative(`${skillsDir}/ocr`, ".ocr/skills/SKILL.md");
   const body = [
     "",
@@ -136,9 +168,10 @@ export function generateSkillPointer(
 export function planCommandReferences(
   tools: readonly AIToolConfig[],
   commands: readonly CanonicalCommand[],
+  overrides: ToolOverrides = {},
 ): Artifact[] {
   return tools.flatMap((tool) => {
-    if (!tool.commands) return [];
+    if (!tool.commands || !surfaceEnabled(overrides, tool, "commands")) return [];
     const { dir, strategy } = tool.commands;
     return commands.map((command) => ({
       path: posix.join(dir, COMMAND_NAMING[strategy].file(command.name)),
@@ -149,21 +182,73 @@ export function planCommandReferences(
   });
 }
 
-/** Distinct skills directories the given tools use, in registry order. */
-export function plannedSkillsDirs(tools: readonly AIToolConfig[]): string[] {
-  return [...new Set(tools.flatMap((t) => (t.skillsDir ? [t.skillsDir] : [])))];
+/** Every skills directory any of `tools` reads, in first-seen order. */
+export function allSkillsDirs(tools: readonly AIToolConfig[]): string[] {
+  return [...new Set(tools.flatMap((t) => t.skillsDirs ?? []))];
 }
 
-/** One skill pointer per distinct skills directory of `tools`. */
+/** Tools that read skills from `dir`. */
+function readersOf(tools: readonly AIToolConfig[], dir: string): AIToolConfig[] {
+  return tools.filter((t) => t.skillsDirs?.includes(dir));
+}
+
+/** Every k-element combination of `items`, in lexicographic index order. */
+function* combinations<T>(items: readonly T[], k: number, start = 0): Generator<T[]> {
+  if (k === 0) {
+    yield [];
+    return;
+  }
+  for (let i = start; i <= items.length - k; i++) {
+    for (const rest of combinations(items, k - 1, i + 1)) {
+      yield [items[i] as T, ...rest];
+    }
+  }
+}
+
+/**
+ * The fewest skills directories that reach every tool in `tools` with skills
+ * turned on: one pointer per directory, and no tool sees two. Claude Code +
+ * Cursor → `.claude/skills` (Cursor scans it too); Codex + Cursor →
+ * `.agents/skills`; Claude Code + Codex → both, as no one directory reaches
+ * both. Ties go to the directory more selected tools read, then to the order
+ * tools list them (each tool lists its own preferred directory first). The
+ * registry has a handful of directories, so an exact search is cheap.
+ */
+export function plannedSkillsDirs(
+  tools: readonly AIToolConfig[],
+  overrides: ToolOverrides = {},
+): string[] {
+  const wanting = tools.filter(
+    (t) => (t.skillsDirs?.length ?? 0) > 0 && surfaceEnabled(overrides, t, "skills"),
+  );
+  const seen = allSkillsDirs(wanting);
+  const candidates = [...seen].sort(
+    (a, b) => readersOf(wanting, b).length - readersOf(wanting, a).length ||
+      seen.indexOf(a) - seen.indexOf(b),
+  );
+  for (let k = 1; k <= candidates.length; k++) {
+    for (const dirs of combinations(candidates, k)) {
+      if (wanting.every((t) => dirs.some((d) => t.skillsDirs?.includes(d)))) {
+        return [...dirs].sort((a, b) => seen.indexOf(a) - seen.indexOf(b));
+      }
+    }
+  }
+  return [];
+}
+
+/** The skill pointers that reach every tool in `tools` with skills turned on. */
 export function planSkillPointers(
   tools: readonly AIToolConfig[],
   skill: string,
+  overrides: ToolOverrides = {},
 ): Artifact[] {
-  return plannedSkillsDirs(tools).map((dir) => ({
+  return plannedSkillsDirs(tools, overrides).map((dir) => ({
     path: skillPointerPath(dir),
     surface: "skill-pointer" as const,
     content: generateSkillPointer(skill, dir),
-    providedFor: tools.filter((t) => t.skillsDir === dir).map((t) => t.id),
+    providedFor: readersOf(tools, dir)
+      .filter((t) => surfaceEnabled(overrides, t, "skills"))
+      .map((t) => t.id),
   }));
 }
 
@@ -171,9 +256,10 @@ export function planSkillPointers(
 export function planToolArtifacts(
   tools: readonly AIToolConfig[],
   sources: CanonicalSources,
+  overrides: ToolOverrides = {},
 ): Artifact[] {
   return [
-    ...planCommandReferences(tools, sources.commands),
-    ...planSkillPointers(tools, sources.skill),
+    ...planCommandReferences(tools, sources.commands, overrides),
+    ...planSkillPointers(tools, sources.skill, overrides),
   ];
 }

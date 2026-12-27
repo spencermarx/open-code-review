@@ -91,13 +91,16 @@ describe("CLI smoke tests", () => {
   describe("skill pointers", () => {
     const pointerIn = (dir: string, skillsDir: string) =>
       resolve(dir, skillsDir, "ocr", "SKILL.md");
+    // `init` reads ~/.claude/settings.json for the OCR plugin; isolate it from
+    // the machine running the tests.
+    const home = tracked(createTempProject()).dir;
+    const run = (args: string[], project: TempProject) =>
+      spawnCli(args, { cwd: project.dir, env: { HOME: home, USERPROFILE: home } });
 
     it("ocr init --tools codex,claude writes each tool's pointer and keeps commands", async () => {
       const project = tracked(createTempProject());
 
-      const result = await spawnCli(["init", "--tools", "codex,claude"], {
-        cwd: project.dir,
-      });
+      const result = await run(["init", "--tools", "codex,claude"], project);
 
       expect(result.exitCode).toBe(0);
       expect(readFileSync(pointerIn(project.dir, ".agents/skills"), "utf-8")).toContain(
@@ -111,9 +114,7 @@ describe("CLI smoke tests", () => {
     it("ocr init --tools agents writes the pointer and no command references", async () => {
       const project = tracked(createTempProject());
 
-      const result = await spawnCli(["init", "--tools", "agents"], {
-        cwd: project.dir,
-      });
+      const result = await run(["init", "--tools", "agents"], project);
 
       expect(result.exitCode).toBe(0);
       expect(existsSync(pointerIn(project.dir, ".agents/skills"))).toBe(true);
@@ -125,14 +126,14 @@ describe("CLI smoke tests", () => {
 
     it("ocr update adds the pointer to an install that predates it", async () => {
       const project = tracked(createTempProject());
-      await spawnCli(["init", "--tools", "claude"], { cwd: project.dir });
+      await run(["init", "--tools", "claude"], project);
       const pointer = pointerIn(project.dir, ".claude/skills");
       const fresh = readFileSync(pointer, "utf-8");
       // Simulate an install made before pointers existed.
       rmSync(pointer);
 
-      const dryRun = await spawnCli(["update", "--dry-run"], { cwd: project.dir });
-      const result = await spawnCli(["update"], { cwd: project.dir });
+      const dryRun = await run(["update", "--dry-run"], project);
+      const result = await run(["update"], project);
 
       expect(dryRun.stdout.split("Preserved (not modified):")[0] ?? "").toContain(
         ".claude/skills/ocr/SKILL.md (skill pointer)",
@@ -143,12 +144,12 @@ describe("CLI smoke tests", () => {
 
     it("ocr update --dry-run flags a SKILL.md OCR did not write, and update leaves it", async () => {
       const project = tracked(createTempProject());
-      await spawnCli(["init", "--tools", "codex"], { cwd: project.dir });
+      await run(["init", "--tools", "codex"], project);
       const pointer = pointerIn(project.dir, ".agents/skills");
       writeFileSync(pointer, "---\nname: ocr\n---\nmine\n");
 
-      const dryRun = await spawnCli(["update", "--dry-run"], { cwd: project.dir });
-      const result = await spawnCli(["update"], { cwd: project.dir });
+      const dryRun = await run(["update", "--dry-run"], project);
+      const result = await run(["update"], project);
 
       expect(dryRun.stdout).toContain(
         ".agents/skills/ocr/SKILL.md (not written by OCR — will be left untouched)",
@@ -168,7 +169,7 @@ describe("CLI smoke tests", () => {
       mkdirSync(resolve(project.dir, ".agents"));
       writeFileSync(resolve(project.dir, ".agents", "skills"), "not a directory");
 
-      const result = await spawnCli(["init", "--tools", "codex"], { cwd: project.dir });
+      const result = await run(["init", "--tools", "codex"], project);
 
       expect(result.exitCode).toBe(0);
       expect(result.stderr).not.toContain("Some installations failed");
@@ -177,6 +178,68 @@ describe("CLI smoke tests", () => {
         readFileSync(resolve(project.dir, ".ocr", "cli-config.json"), "utf-8"),
       ) as { configuredTools?: string[] };
       expect(saved.configuredTools).toContain("codex");
+    });
+
+    it("ocr init --tools claude,cursor writes one pointer both tools read", async () => {
+      const project = tracked(createTempProject());
+
+      const result = await run(["init", "--tools", "claude,cursor"], project);
+
+      expect(result.exitCode).toBe(0);
+      expect(existsSync(pointerIn(project.dir, ".claude/skills"))).toBe(true);
+      expect(existsSync(resolve(project.dir, ".agents"))).toBe(false);
+    });
+
+    it("ocr init skips Claude Code's skill and commands when the OCR plugin is enabled", async () => {
+      const project = tracked(createTempProject());
+      mkdirSync(resolve(project.dir, ".claude"));
+      writeFileSync(
+        resolve(project.dir, ".claude", "settings.json"),
+        JSON.stringify({ enabledPlugins: { "ocr@aclarify": true } }),
+      );
+
+      const result = await run(["init", "--tools", "claude"], project);
+      const update = await run(["update"], project);
+
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout).toContain("OCR Claude Code plugin detected");
+      expect(existsSync(resolve(project.dir, ".claude", "commands"))).toBe(false);
+      expect(existsSync(resolve(project.dir, ".claude", "skills"))).toBe(false);
+      const saved = JSON.parse(
+        readFileSync(resolve(project.dir, ".ocr", "cli-config.json"), "utf-8"),
+      ) as { toolOverrides?: Record<string, unknown> };
+      expect(saved.toolOverrides).toEqual({ claude: { skills: false, commands: false } });
+      expect(update.exitCode).toBe(0);
+      expect(existsSync(resolve(project.dir, ".claude", "commands"))).toBe(false);
+    });
+
+    it("ocr update --commands leaves skill pointers alone", async () => {
+      const project = tracked(createTempProject());
+      await run(["init", "--tools", "codex"], project);
+      const pointer = pointerIn(project.dir, ".agents/skills");
+      rmSync(pointer);
+
+      const result = await run(["update", "--commands"], project);
+
+      expect(result.exitCode).toBe(0);
+      expect(existsSync(pointer)).toBe(false);
+      expect(existsSync(resolve(project.dir, ".codex", "commands", "ocr", "review.md"))).toBe(true);
+    });
+
+    it("ocr update --prune removes a pointer no selected tool needs", async () => {
+      const project = tracked(createTempProject());
+      await run(["init", "--tools", "codex,claude"], project);
+      const reinit = await run(["init", "--tools", "codex"], project);
+      const stale = pointerIn(project.dir, ".claude/skills");
+
+      expect(reinit.stdout).toContain("ocr update --prune");
+      expect(existsSync(stale)).toBe(true);
+
+      const result = await run(["update", "--prune"], project);
+
+      expect(result.exitCode).toBe(0);
+      expect(existsSync(stale)).toBe(false);
+      expect(existsSync(pointerIn(project.dir, ".agents/skills"))).toBe(true);
     });
 
     it("ocr init --help lists the valid tool ids", async () => {
