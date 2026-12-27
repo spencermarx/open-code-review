@@ -14,9 +14,10 @@ import {
   defaultSelectedToolIds,
   findStaleSkillPointers,
   formatStalePointerWarnings,
-  plannedSkillPointers,
+  formatSupersededCommandWarnings,
+  supersededCommandDirs,
 } from "../lib/installer.js";
-import { isOcrPluginEnabled, PLUGIN_OVERRIDE } from "../lib/claude-plugin.js";
+import { effectiveOverrides, pluginNote } from "../lib/claude-plugin.js";
 import {
   injectIntoProjectFiles,
   findStaleInstructionFiles,
@@ -27,7 +28,6 @@ import {
   getConfiguredToolIds,
   getToolOverrides,
   setConfiguredToolIds,
-  setToolOverrides,
   stampCliVersion,
 } from "../lib/cli-config.js";
 import { CLI_VERSION } from "../lib/version.js";
@@ -112,13 +112,13 @@ export const initCommand = new Command("init")
     const spinner = ora("Installing OCR...").start();
 
     // Claude Code already has the skill and commands when the OCR plugin is
-    // enabled. A saved choice wins; otherwise detect, say so, and save it.
-    const overrides = { ...getToolOverrides(targetDir) };
-    const pluginDetected =
-      selectedTools.some((t) => t.id === "claude") &&
-      overrides.claude === undefined &&
-      isOcrPluginEnabled(targetDir);
-    if (pluginDetected) overrides.claude = PLUGIN_OVERRIDE;
+    // enabled. Detected per run (plugin state is per machine); an explicit
+    // saved `toolOverrides.claude` wins.
+    const { overrides, pluginSource } = effectiveOverrides(
+      targetDir,
+      getToolOverrides(targetDir),
+      selectedTools,
+    );
 
     spinner.text = "Installing for selected tools...";
     const install = installTools(targetDir, selectedTools, { overrides });
@@ -141,23 +141,15 @@ export const initCommand = new Command("init")
         console.log(`  ${chalk.green("✓")} ${path}`);
       }
 
-      if (pluginDetected) {
-        console.log(
-          chalk.dim(
-            "  OCR Claude Code plugin detected — skipping the project skill and commands for Claude Code.",
-          ),
-        );
-        console.log(
-          chalk.dim(
-            "  Saved as toolOverrides.claude in .ocr/cli-config.json; remove it to install them anyway.",
-          ),
-        );
+      if (pluginSource) {
+        for (const line of pluginNote(pluginSource)) {
+          console.log(chalk.dim(`  ${line}`));
+        }
       }
 
       // Save configured tools and stamp CLI version for drift detection
       const successfulToolIds = successful.map((r) => r.tool.id);
       setConfiguredToolIds(targetDir, successfulToolIds);
-      setToolOverrides(targetDir, overrides);
       stampCliVersion(targetDir, CLI_VERSION);
     }
 
@@ -182,9 +174,16 @@ export const initCommand = new Command("init")
     const stalePointers = findStaleSkillPointers(
       targetDir,
       AI_TOOLS,
-      plannedSkillPointers(selectedTools, overrides),
+      selectedTools,
+      overrides,
+      pointers.reached,
     );
-    for (const warning of formatStalePointerWarnings(stalePointers)) {
+    for (const warning of [
+      ...formatStalePointerWarnings(stalePointers),
+      ...formatSupersededCommandWarnings(
+        supersededCommandDirs(targetDir, selectedTools, overrides),
+      ),
+    ]) {
       console.log(chalk.yellow(`  ⚠ ${warning}`));
     }
 

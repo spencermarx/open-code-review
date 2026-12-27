@@ -6,7 +6,8 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { SurfaceToggles } from "./install-plan.js";
+import type { AIToolConfig } from "./config.js";
+import type { SurfaceToggles, ToolOverrides } from "./install-plan.js";
 
 /** `enabledPlugins` key of the OCR plugin: `<plugin>@<marketplace>`. */
 export const OCR_PLUGIN_KEY = "ocr@aclarify";
@@ -26,20 +27,69 @@ function enabledIn(path: string): boolean | undefined {
 }
 
 /**
- * Is the OCR plugin enabled for this project? Claude Code's precedence
- * applies: `.claude/settings.local.json` over `.claude/settings.json` over
- * the user's `~/.claude/settings.json`.
+ * The settings file that enables the OCR plugin for this project, or
+ * undefined. Claude Code's precedence applies: `.claude/settings.local.json`
+ * over `.claude/settings.json` over the user's `~/.claude/settings.json`; a
+ * higher file that sets it `false` turns it off.
  */
+export function ocrPluginSource(
+  targetDir: string,
+  homeDir: string = homedir(),
+): string | undefined {
+  const files = [
+    { path: join(targetDir, ".claude", "settings.local.json"), label: ".claude/settings.local.json" },
+    { path: join(targetDir, ".claude", "settings.json"), label: ".claude/settings.json" },
+    { path: join(homeDir, ".claude", "settings.json"), label: "~/.claude/settings.json" },
+  ];
+  for (const file of files) {
+    const value = enabledIn(file.path);
+    if (value !== undefined) return value ? file.label : undefined;
+  }
+  return undefined;
+}
+
+/** Is the OCR plugin enabled for this project? See `ocrPluginSource`. */
 export function isOcrPluginEnabled(
   targetDir: string,
   homeDir: string = homedir(),
 ): boolean {
-  return (
-    (enabledIn(join(targetDir, ".claude", "settings.local.json")) ??
-      enabledIn(join(targetDir, ".claude", "settings.json")) ??
-      enabledIn(join(homeDir, ".claude", "settings.json"))) === true
-  );
+  return ocrPluginSource(targetDir, homeDir) !== undefined;
 }
 
-/** The Claude Code override saved when the plugin is detected. */
+/** The Claude Code surfaces the plugin provides, so OCR skips them. */
 export const PLUGIN_OVERRIDE: SurfaceToggles = { skills: false, commands: false };
+
+export type EffectiveOverrides = {
+  overrides: ToolOverrides;
+  /** Settings file that enabled the plugin, when detection applied this run. */
+  pluginSource?: string;
+};
+
+/**
+ * Overrides for this run. Plugin state is per machine (it may come from the
+ * user's own settings), so it is detected on every run and never saved into
+ * the shared `.ocr/cli-config.json`. A saved `toolOverrides.claude` is an
+ * explicit choice and wins over detection.
+ */
+export function effectiveOverrides(
+  targetDir: string,
+  saved: ToolOverrides,
+  tools: readonly AIToolConfig[],
+  homeDir: string = homedir(),
+): EffectiveOverrides {
+  if (saved.claude !== undefined || !tools.some((t) => t.id === "claude")) {
+    return { overrides: saved };
+  }
+  const pluginSource = ocrPluginSource(targetDir, homeDir);
+  return pluginSource
+    ? { overrides: { ...saved, claude: PLUGIN_OVERRIDE }, pluginSource }
+    : { overrides: saved };
+}
+
+/** The user-facing note for a run where the plugin was detected. */
+export function pluginNote(pluginSource: string): string[] {
+  return [
+    `OCR Claude Code plugin enabled in ${pluginSource} — skipping the project skill and commands for Claude Code.`,
+    'To install them anyway, set "toolOverrides": { "claude": { "skills": true, "commands": true } } in .ocr/cli-config.json.',
+  ];
+}

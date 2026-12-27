@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { isOcrPluginEnabled, OCR_PLUGIN_KEY } from "./claude-plugin";
+import { effectiveOverrides, isOcrPluginEnabled, OCR_PLUGIN_KEY } from "./claude-plugin";
 
 let project: string;
 let home: string;
@@ -58,5 +58,32 @@ describe("isOcrPluginEnabled", () => {
     mkdirSync(join(project, ".claude"), { recursive: true });
     writeFileSync(join(project, ".claude", "settings.json"), "{ not json");
     expect(isOcrPluginEnabled(project, home)).toBe(false);
+  });
+});
+
+describe("effectiveOverrides", () => {
+  const claude = [{ id: "claude", name: "Claude Code", configDir: ".claude" }] as const;
+  const codex = [{ id: "codex", name: "Codex", configDir: ".codex" }] as const;
+
+  it("turns Claude Code off for this run when the plugin is enabled, and names the file", () => {
+    settings(home, "settings.json", true);
+
+    const result = effectiveOverrides(project, {}, claude, home);
+
+    expect(result.overrides).toEqual({ claude: { skills: false, commands: false } });
+    expect(result.pluginSource).toBe("~/.claude/settings.json");
+  });
+
+  it("lets an explicit saved choice win over detection (turn the project install back on)", () => {
+    settings(project, "settings.json", true);
+    const saved = { claude: { skills: true, commands: true } };
+
+    expect(effectiveOverrides(project, saved, claude, home)).toEqual({ overrides: saved });
+  });
+
+  it("does not detect when Claude Code is not selected", () => {
+    settings(project, "settings.json", true);
+
+    expect(effectiveOverrides(project, {}, codex, home)).toEqual({ overrides: {} });
   });
 });

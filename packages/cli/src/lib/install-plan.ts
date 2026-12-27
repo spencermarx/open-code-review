@@ -56,8 +56,6 @@ type CommandNaming = {
   file(name: string): string;
   /** Path whose presence shows OCR's commands are installed (for detection). */
   installedMarker: string;
-  /** Glob-like label for dry-run output. */
-  pattern: string;
 };
 
 /**
@@ -69,12 +67,10 @@ export const COMMAND_NAMING: Record<CommandStrategy, CommandNaming> = {
   subdirectory: {
     file: (name) => `ocr/${name}`,
     installedMarker: "ocr",
-    pattern: "ocr/",
   },
   "flat-prefixed": {
     file: (name) => `ocr-${name}`,
     installedMarker: "ocr-review.md",
-    pattern: "ocr-*.md",
   },
 };
 
@@ -89,6 +85,29 @@ export function extractDescription(content: string): string {
   return match?.[1]?.trim() ?? "OCR command";
 }
 
+/** A line in every OCR command reference, matched as a whole line (ownership). */
+export const COMMAND_REFERENCE_MARKER = "This command is managed by Open Code Review.";
+
+/** The ownership marker each surface writes into its files. */
+export const SURFACE_MARKER: Record<Surface, string> = {
+  "command-reference": COMMAND_REFERENCE_MARKER,
+  "skill-pointer": SKILL_POINTER_MARKER,
+};
+
+/** Does `content` carry `marker` as a whole line? */
+export function hasMarkerLine(content: string, marker: string): boolean {
+  return content.split(/\r?\n/).includes(marker);
+}
+
+/**
+ * Same text, ignoring line endings: a Windows checkout with
+ * `core.autocrlf=true` turns a committed LF file into CRLF, which must not
+ * count as a change.
+ */
+export function sameContent(a: string, b: string): boolean {
+  return a.replace(/\r\n/g, "\n") === b.replace(/\r\n/g, "\n");
+}
+
 /** A reference file that points to the central `.ocr/commands/` copy. */
 export function generateCommandReference(
   commandName: string,
@@ -101,7 +120,7 @@ description: ${description}
 
 # OCR: ${baseName.charAt(0).toUpperCase() + baseName.slice(1)}
 
-This command is managed by Open Code Review.
+${COMMAND_REFERENCE_MARKER}
 
 **Execute this command by reading and following:** \`.ocr/commands/${baseName}.md\`
 `;
@@ -207,11 +226,16 @@ function* combinations<T>(items: readonly T[], k: number, start = 0): Generator<
 
 /**
  * The fewest skills directories that reach every tool in `tools` with skills
- * turned on: one pointer per directory, and no tool sees two. Claude Code +
- * Cursor → `.claude/skills` (Cursor scans it too); Codex + Cursor →
- * `.agents/skills`; Claude Code + Codex → both, as no one directory reaches
- * both. Ties go to the directory more selected tools read, then to the order
- * tools list them (each tool lists its own preferred directory first). The
+ * turned on: one pointer per directory. Claude Code + Cursor →
+ * `.claude/skills` (Cursor scans it too); Codex + Cursor → `.agents/skills`;
+ * Claude Code + Codex → both, as no one directory reaches both.
+ *
+ * Among covers of that minimum size, the one where the fewest tools see the
+ * skill twice wins (Claude Code + Gemini CLI + Cursor → `.claude` + `.gemini`,
+ * not `.claude` + `.agents`, which Cursor would both read). A tool sees two
+ * copies only when no minimum cover avoids it (Claude Code + Codex + Cursor).
+ * Remaining ties go to the directory more selected tools read, then to the
+ * order tools list them (each lists its preferred directory first). The
  * registry has a handful of directories, so an exact search is cheap.
  */
 export function plannedSkillsDirs(
@@ -226,11 +250,18 @@ export function plannedSkillsDirs(
     (a, b) => readersOf(wanting, b).length - readersOf(wanting, a).length ||
       seen.indexOf(a) - seen.indexOf(b),
   );
+  const sightings = (dirs: readonly string[], t: AIToolConfig) =>
+    dirs.filter((d) => t.skillsDirs?.includes(d)).length;
   for (let k = 1; k <= candidates.length; k++) {
+    let best: { dirs: string[]; duplicates: number } | undefined;
     for (const dirs of combinations(candidates, k)) {
-      if (wanting.every((t) => dirs.some((d) => t.skillsDirs?.includes(d)))) {
-        return [...dirs].sort((a, b) => seen.indexOf(a) - seen.indexOf(b));
-      }
+      if (!wanting.every((t) => sightings(dirs, t) > 0)) continue;
+      const duplicates = wanting.reduce((n, t) => n + sightings(dirs, t) - 1, 0);
+      // Strictly fewer only: the first cover found keeps the earlier tie-breaks.
+      if (!best || duplicates < best.duplicates) best = { dirs, duplicates };
+    }
+    if (best) {
+      return [...best.dirs].sort((a, b) => seen.indexOf(a) - seen.indexOf(b));
     }
   }
   return [];

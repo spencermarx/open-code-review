@@ -7,6 +7,7 @@ import {
   readFileSync,
   unlinkSync,
   rmdirSync,
+  statSync,
 } from "node:fs";
 import { join, dirname } from "node:path";
 import { createRequire } from "node:module";
@@ -19,8 +20,6 @@ import {
   COMMAND_NAMING,
   extractDescription,
   normalizeCommandName,
-  planCommandReferences,
-  planSkillPointers,
   plannedSkillsDirs,
   planToolArtifacts,
   allSkillsDirs,
@@ -28,6 +27,10 @@ import {
   type CanonicalCommand,
   type CanonicalSources,
   type ToolOverrides,
+  hasMarkerLine,
+  sameContent,
+  surfaceEnabled,
+  SURFACE_MARKER,
 } from "./install-plan.js";
 
 export { generateSkillPointer } from "./install-plan.js";
@@ -101,9 +104,9 @@ function loadCanonicalCommands(commandsSource: string): CanonicalCommand[] {
 
 export type ApplyPlanResult = {
   written: Artifact[];
-  /** Already on disk with the planned content; not rewritten. */
+  /** Already on disk with the planned content (line endings aside); not rewritten. */
   unchanged: Artifact[];
-  /** Skill pointers left alone because a file OCR did not write is in the way. */
+  /** Left alone because a file without the surface's OCR marker is in the way. */
   foreign: Artifact[];
   failed: { artifact: Artifact; error: string }[];
 };
@@ -117,10 +120,18 @@ function currentContent(path: string): string | undefined {
   }
 }
 
+/** The artifact's path holds a file OCR did not write, so it is left alone. */
+function isForeign(targetDir: string, artifact: Artifact): boolean {
+  const existing = currentContent(join(targetDir, artifact.path));
+  return (
+    existing !== undefined && !hasMarkerLine(existing, SURFACE_MARKER[artifact.surface])
+  );
+}
+
 /**
  * The one writer for plan artifacts. It writes only files whose content
- * changed, so re-running on an unchanged project touches nothing. A skill pointer never replaces a
- * `SKILL.md` OCR did not write; command references are OCR-owned paths.
+ * changed, so re-running on an unchanged project touches nothing, and it
+ * never replaces a file that lacks the OCR marker for its surface.
  */
 export function applyPlan(
   targetDir: string,
@@ -128,16 +139,14 @@ export function applyPlan(
 ): ApplyPlanResult {
   const result: ApplyPlanResult = { written: [], unchanged: [], foreign: [], failed: [] };
   for (const artifact of artifacts) {
-    if (
-      artifact.surface === "skill-pointer" &&
-      isForeignSkillPointer(targetDir, artifact.path)
-    ) {
+    if (isForeign(targetDir, artifact)) {
       result.foreign.push(artifact);
       continue;
     }
     try {
       const dest = join(targetDir, artifact.path);
-      if (currentContent(dest) === artifact.content) {
+      const existing = currentContent(dest);
+      if (existing !== undefined && sameContent(existing, artifact.content)) {
         result.unchanged.push(artifact);
         continue;
       }
@@ -207,45 +216,23 @@ export function isForeignSkillPointer(targetDir: string, relPath: string): boole
 
 export type SkillPointerInstallResult = {
   written: string[];
+  /** Pointers that exist (written now or unchanged) and so reach their tools. */
+  reached: string[];
   /** Problems that left a pointer unwritten. Never fails a tool's install. */
   warnings: string[];
 };
-
-/**
- * Write one pointer per distinct skills directory of `tools`. The pointer is
- * a per-directory artifact shared by several tools, so it is installed once,
- * after the per-tool installs, and a problem with it is a warning: the tools'
- * commands and instruction files are unaffected. A `SKILL.md` OCR did not
- * write is left untouched.
- */
-export function installSkillPointers(
-  targetDir: string,
-  tools: AIToolConfig[],
-  overrides: ToolOverrides = {},
-): SkillPointerInstallResult {
-  if (plannedSkillsDirs(tools, overrides).length === 0) {
-    return { written: [], warnings: [] };
-  }
-  let artifacts: Artifact[];
-  try {
-    const sourcePath = join(getAgentsPackagePath(), "skills", "ocr", "SKILL.md");
-    artifacts = planSkillPointers(tools, readFileSync(sourcePath, "utf-8"), overrides);
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : "unknown error";
-    return { written: [], warnings: [`Could not read the packaged OCR SKILL.md: ${msg}`] };
-  }
-  return pointerOutcome(applyPlan(targetDir, artifacts));
-}
 
 /** Pointer lines for the user: written paths, and warnings for the rest. */
 function pointerOutcome(applied: ApplyPlanResult): SkillPointerInstallResult {
   const isPointer = (a: Artifact) => a.surface === "skill-pointer";
   return {
     written: applied.written.filter(isPointer).map((a) => a.path),
+    reached: [...applied.written, ...applied.unchanged].filter(isPointer).map((a) => a.path),
     warnings: [
-      ...applied.foreign.map(
-        (a) =>
-          `${a.path} exists and was not written by OCR — left untouched. Remove or rename it to install the OCR skill pointer.`,
+      ...applied.foreign.map((a) =>
+        isPointer(a)
+          ? `${a.path} exists and was not written by OCR — left untouched. Remove or rename it to install the OCR skill pointer.`
+          : `${a.path} exists and was not written by OCR — left untouched.`,
       ),
       ...applied.failed
         .filter(({ artifact }) => isPointer(artifact))
@@ -555,7 +542,7 @@ export function installTools(
   const overrides = options.overrides ?? {};
   const fail = (error: string, warnings: string[] = []): InstallToolsResult => ({
     results: tools.map((tool) => ({ tool, success: false, error })),
-    pointers: { written: [], warnings: [] },
+    pointers: { written: [], reached: [], warnings: [] },
     warnings,
     plan: [],
   });
@@ -586,16 +573,29 @@ export function installTools(
   return { results, pointers: pointerOutcome(applied), warnings: canonical.warnings, plan };
 }
 
+/** Some existing ancestor of `path` (below `root`) is a file, so nothing can be written there. */
+function blockedByFile(root: string, path: string): boolean {
+  for (let dir = dirname(path); dir.length > root.length; dir = dirname(dir)) {
+    try {
+      if (!statSync(dir).isDirectory()) return true;
+    } catch {
+      // Missing: keep walking up.
+    }
+  }
+  return false;
+}
+
 /**
  * Dry-run lines for a plan, from the same artifacts the real run writes:
  * command references grouped by directory, each skill pointer on its own.
  */
 export function describePlan(targetDir: string, plan: readonly Artifact[]): string[] {
   const status = (a: Artifact) => {
-    if (a.surface === "skill-pointer" && isForeignSkillPointer(targetDir, a.path)) {
-      return "foreign";
-    }
-    return currentContent(join(targetDir, a.path)) === a.content ? "unchanged" : "changed";
+    const path = join(targetDir, a.path);
+    if (isForeign(targetDir, a)) return "foreign";
+    if (blockedByFile(targetDir, path)) return "blocked";
+    const existing = currentContent(path);
+    return existing !== undefined && sameContent(existing, a.content) ? "unchanged" : "changed";
   };
   const lines: string[] = [];
   const groups = new Map<string, Artifact[]>();
@@ -605,11 +605,14 @@ export function describePlan(targetDir: string, plan: readonly Artifact[]): stri
   }
   for (const [dir, refs] of groups) {
     const changed = refs.filter((a) => status(a) === "changed").length;
-    lines.push(`${dir} (${refs.length} command references, ${changed} to write)`);
+    const foreign = refs.filter((a) => status(a) === "foreign").length;
+    const kept = foreign > 0 ? `, ${foreign} not written by OCR — left untouched` : "";
+    lines.push(`${dir} (${refs.length} command references, ${changed} to write${kept})`);
   }
   for (const a of plan.filter((a) => a.surface === "skill-pointer")) {
     const note = {
       foreign: "not written by OCR — will be left untouched",
+      blocked: "cannot be written: a file is in the way",
       unchanged: "skill pointer, unchanged",
       changed: "skill pointer",
     }[status(a)];
@@ -628,32 +631,6 @@ export function planForScope(
   return planToolArtifacts(tools, sources, overrides).filter((a) =>
     a.surface === "command-reference" ? scope.commands : scope.skills,
   );
-}
-
-/**
- * Install OCR for one tool: the canonical content plus its command
- * references. Skill pointers are per directory, see `installSkillPointers`.
- */
-export function installForTool(
-  tool: AIToolConfig,
-  targetDir: string,
-): InstallResult {
-  const canonical = installCanonical(targetDir);
-  const warnings = canonical.warnings.length > 0 ? canonical.warnings : undefined;
-  if (!canonical.success) {
-    return { tool, success: false, error: canonical.error, warnings };
-  }
-  try {
-    const refs = planCommandReferences([tool], loadCanonicalSources().commands);
-    if (applyPlan(targetDir, refs).failed.length > 0) throw new Error("write failed");
-  } catch {
-    return {
-      tool,
-      success: false,
-      error: `Failed to install OCR commands to ${tool.commands?.dir ?? ".ocr/commands"}`,
-    };
-  }
-  return { tool, success: true, warnings };
 }
 
 /**
@@ -773,19 +750,58 @@ export function resolveToolsToUpdate(
 }
 
 /**
- * OCR-managed pointers in any registry skills directory that the plan does
- * not write (a tool was deselected, or one directory now covers what two did).
- * Reported, and removed only by `ocr update --prune`.
+ * OCR-managed pointers in any registry skills directory that no selected tool
+ * needs: not among the pointers that now reach the selection (`reached`), and
+ * not the last pointer a selected tool can still read. The second rule keeps
+ * a pointer when the planned replacement for some tool is a foreign file or
+ * could not be written. Reported, and removed only by `ocr update --prune`.
  */
 export function findStaleSkillPointers(
   targetDir: string,
-  tools: AIToolConfig[],
-  plannedPointers: readonly string[],
+  registry: readonly AIToolConfig[],
+  selected: readonly AIToolConfig[],
+  overrides: ToolOverrides,
+  reached: readonly string[],
 ): string[] {
-  return allSkillsDirs(tools)
+  const unreached = selected.filter(
+    (t) =>
+      surfaceEnabled(overrides, t, "skills") &&
+      (t.skillsDirs?.length ?? 0) > 0 &&
+      !(t.skillsDirs ?? []).some((dir) => reached.includes(skillPointerPath(dir))),
+  );
+  const stillNeeded = new Set(allSkillsDirs(unreached).map(skillPointerPath));
+  return allSkillsDirs(registry)
     .map(skillPointerPath)
-    .filter((relPath) => !plannedPointers.includes(relPath))
+    .filter((relPath) => !reached.includes(relPath) && !stillNeeded.has(relPath))
     .filter((relPath) => isManagedSkillPointer(join(targetDir, relPath)));
+}
+
+/**
+ * Pointers a dry run expects to reach the selection: the planned ones that
+ * are not blocked by a foreign file.
+ */
+export function expectedReachedPointers(
+  targetDir: string,
+  plan: readonly Artifact[],
+): string[] {
+  return plan
+    .filter((a) => a.surface === "skill-pointer" && !isForeign(targetDir, a))
+    .map((a) => a.path);
+}
+
+/**
+ * Command-reference directories of selected tools whose commands are turned
+ * off (e.g. by the OCR plugin) but that still hold OCR's references.
+ */
+export function supersededCommandDirs(
+  targetDir: string,
+  selected: readonly AIToolConfig[],
+  overrides: ToolOverrides,
+): string[] {
+  return detectConfiguredTools(
+    targetDir,
+    selected.filter((t) => t.commands && !surfaceEnabled(overrides, t, "commands")),
+  ).flatMap((t) => (t.commands ? [t.commands.dir] : []));
 }
 
 /** User-facing lines for stale pointers, so init and update share one copy. */
@@ -793,6 +809,14 @@ export function formatStalePointerWarnings(paths: string[]): string[] {
   return paths.map(
     (path) =>
       `${path} is an OCR skill pointer no selected tool needs — run \`ocr update --prune\` to remove it`,
+  );
+}
+
+/** User-facing lines for OCR command references a plugin now provides. */
+export function formatSupersededCommandWarnings(dirs: string[]): string[] {
+  return dirs.map(
+    (dir) =>
+      `${dir} still holds OCR command references the OCR plugin now provides — delete OCR's files there if unwanted`,
   );
 }
 

@@ -12,8 +12,12 @@ import {
   describePlan,
   findStaleSkillPointers,
   formatStalePointerWarnings,
+  formatSupersededCommandWarnings,
+  expectedReachedPointers,
+  supersededCommandDirs,
   pruneSkillPointers,
 } from "../lib/installer.js";
+import { effectiveOverrides, pluginNote } from "../lib/claude-plugin.js";
 import {
   injectIntoProjectFiles,
   plannedInstructionFiles,
@@ -91,26 +95,42 @@ export const updateCommand = new Command("update")
     // Commands and skills come from one plan, filtered by the surface flags:
     // --commands → .ocr/commands/ + command references,
     // --skills   → .ocr/skills/ + skill pointers.
-    const overrides = getToolOverrides(targetDir);
+    const { overrides, pluginSource } = effectiveOverrides(
+      targetDir,
+      getToolOverrides(targetDir),
+      toolsToUpdate,
+    );
     const scope = { commands: updateCommands, skills: updateSkills };
-    if (scope.commands || scope.skills) {
-      let plan;
-      try {
-        plan = planForScope(toolsToUpdate, loadCanonicalSources(), overrides, scope);
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : "unknown error";
-        console.error(chalk.red(`  ✗ Could not read the packaged OCR sources: ${msg}`));
-        process.exit(1);
+    if (pluginSource) {
+      for (const line of pluginNote(pluginSource)) {
+        console.log(chalk.dim(`  ${line}`));
       }
-      const stalePointers = scope.skills
-        ? findStaleSkillPointers(
-            targetDir,
-            AI_TOOLS,
-            plan.filter((a) => a.surface === "skill-pointer").map((a) => a.path),
-          )
+      console.log();
+    }
+    if (options.prune && !scope.skills) {
+      console.log(
+        chalk.yellow("  ⚠ --prune removes skill pointers; it has no effect without the skills surface (add --skills)."),
+      );
+      console.log();
+    }
+    const stale = (reached: readonly string[]) =>
+      scope.skills
+        ? findStaleSkillPointers(targetDir, AI_TOOLS, toolsToUpdate, overrides, reached)
         : [];
-
+    const superseded = scope.commands
+      ? supersededCommandDirs(targetDir, toolsToUpdate, overrides)
+      : [];
+    if (scope.commands || scope.skills) {
       if (options.dryRun) {
+        let plan;
+        try {
+          plan = planForScope(toolsToUpdate, loadCanonicalSources(), overrides, scope);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : "unknown error";
+          console.error(chalk.red(`  ✗ Could not read the packaged OCR sources: ${msg}`));
+          process.exit(1);
+        }
+        const stalePointers = stale(expectedReachedPointers(targetDir, plan));
         console.log(chalk.dim("  Would update:"));
         if (scope.skills) {
           console.log(chalk.dim("    • .ocr/skills/SKILL.md (main skill)"));
@@ -128,6 +148,9 @@ export const updateCommand = new Command("update")
         for (const path of stalePointers) {
           const verb = options.prune ? "would remove" : "stale, kept (use --prune)";
           console.log(chalk.dim(`    • ${path} (${verb})`));
+        }
+        for (const warning of formatSupersededCommandWarnings(superseded)) {
+          console.log(chalk.dim(`    • ${warning}`));
         }
         console.log(chalk.dim("  Preserved (not modified):"));
         console.log(chalk.dim("    • .ocr/config.yaml"));
@@ -172,6 +195,7 @@ export const updateCommand = new Command("update")
           }
         }
 
+        const stalePointers = stale(install.pointers.reached);
         const pruned = options.prune
           ? pruneSkillPointers(targetDir, stalePointers)
           : { removed: [], warnings: [] };
@@ -193,10 +217,11 @@ export const updateCommand = new Command("update")
           }
         }
 
-        if (!options.prune) {
-          for (const warning of formatStalePointerWarnings(stalePointers)) {
-            console.log(chalk.yellow(`  ⚠ ${warning}`));
-          }
+        for (const warning of [
+          ...(options.prune ? [] : formatStalePointerWarnings(stalePointers)),
+          ...formatSupersededCommandWarnings(superseded),
+        ]) {
+          console.log(chalk.yellow(`  ⚠ ${warning}`));
         }
 
         console.log();

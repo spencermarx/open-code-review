@@ -61,8 +61,9 @@ function blockRegex(format: InstructionFileFormat): RegExp {
 
 /**
  * Insert or refresh the OCR managed block in a single file, preserving any
- * surrounding user content. Idempotent: an existing block of the same format
- * is stripped before the current one is appended.
+ * surrounding user content. Idempotent: a file that already holds exactly the
+ * current block is not rewritten; otherwise an existing block of the same
+ * format is stripped before the current one is appended.
  */
 export function injectOcrInstructions(
   filePath: string,
@@ -71,14 +72,22 @@ export function injectOcrInstructions(
   try {
     mkdirSync(dirname(filePath), { recursive: true });
 
-    let content = existsSync(filePath) ? readFileSync(filePath, "utf-8") : "";
-    content = content.replace(blockRegex(format), "");
+    const existing = existsSync(filePath) ? readFileSync(filePath, "utf-8") : "";
+    const block = buildBlock(format);
+    // Already carries exactly the current block: leave the file (and the
+    // block's position in it) untouched, so re-running changes nothing.
+    const blocks = existing.match(new RegExp(blockRegex(format).source, "g")) ?? [];
+    if (blocks.length === 1 && blocks[0]?.replace(/\r\n/g, "\n").trim() === block.trim()) {
+      return true;
+    }
+
+    let content = existing.replace(blockRegex(format), "");
 
     content = content.trim();
     if (content.length > 0) {
       content += "\n\n";
     }
-    content += buildBlock(format) + "\n";
+    content += block + "\n";
 
     writeFileSync(filePath, content);
     return true;

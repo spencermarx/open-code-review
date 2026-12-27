@@ -202,15 +202,59 @@ describe("CLI smoke tests", () => {
       const update = await run(["update"], project);
 
       expect(result.exitCode).toBe(0);
-      expect(result.stdout).toContain("OCR Claude Code plugin detected");
+      expect(result.stdout).toContain("OCR Claude Code plugin enabled in .claude/settings.json");
       expect(existsSync(resolve(project.dir, ".claude", "commands"))).toBe(false);
       expect(existsSync(resolve(project.dir, ".claude", "skills"))).toBe(false);
+      // Detection is per machine, so nothing is saved into the shared config.
       const saved = JSON.parse(
         readFileSync(resolve(project.dir, ".ocr", "cli-config.json"), "utf-8"),
-      ) as { toolOverrides?: Record<string, unknown> };
-      expect(saved.toolOverrides).toEqual({ claude: { skills: false, commands: false } });
+      ) as { toolOverrides?: unknown };
+      expect(saved.toolOverrides).toBeUndefined();
       expect(update.exitCode).toBe(0);
+      expect(update.stdout).toContain("OCR Claude Code plugin enabled");
       expect(existsSync(resolve(project.dir, ".claude", "commands"))).toBe(false);
+    });
+
+    it("ocr update on an older install reports what the newly enabled plugin supersedes", async () => {
+      const project = tracked(createTempProject());
+      await run(["init", "--tools", "claude"], project);
+      writeFileSync(
+        resolve(project.dir, ".claude", "settings.json"),
+        JSON.stringify({ enabledPlugins: { "ocr@aclarify": true } }),
+      );
+
+      const result = await run(["update"], project);
+
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout).toContain(".claude/skills/ocr/SKILL.md is an OCR skill pointer");
+      expect(result.stdout).toContain(".claude/commands still holds OCR command references");
+    });
+
+    it("an explicit toolOverrides choice wins over plugin detection", async () => {
+      const project = tracked(createTempProject());
+      await run(["init", "--tools", "codex"], project);
+      mkdirSync(resolve(project.dir, ".claude"));
+      writeFileSync(
+        resolve(project.dir, ".claude", "settings.json"),
+        JSON.stringify({ enabledPlugins: { "ocr@aclarify": true } }),
+      );
+      const configPath = resolve(project.dir, ".ocr", "cli-config.json");
+      const config = JSON.parse(readFileSync(configPath, "utf-8")) as Record<string, unknown>;
+      writeFileSync(
+        configPath,
+        JSON.stringify({
+          ...config,
+          configuredTools: ["claude"],
+          toolOverrides: { claude: { skills: true, commands: true } },
+        }),
+      );
+
+      const result = await run(["update"], project);
+
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout).not.toContain("OCR Claude Code plugin enabled");
+      expect(existsSync(pointerIn(project.dir, ".claude/skills"))).toBe(true);
+      expect(existsSync(resolve(project.dir, ".claude", "commands", "ocr", "review.md"))).toBe(true);
     });
 
     it("ocr update --commands leaves skill pointers alone", async () => {

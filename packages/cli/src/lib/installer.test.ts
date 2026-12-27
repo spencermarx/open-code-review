@@ -14,7 +14,6 @@ import { join, dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
 import {
-  installForTool,
   installTools,
   pruneSkillPointers,
   generateSkillPointer,
@@ -22,9 +21,9 @@ import {
   resolveToolsToUpdate,
   findStaleSkillPointers,
   plannedSkillPointers,
-  installSkillPointers,
   formatStalePointerWarnings,
   defaultSelectedToolIds,
+  type InstallResult,
 } from "./installer";
 import {
   AI_TOOLS,
@@ -45,6 +44,18 @@ function tool(id: AIToolId): AIToolConfig {
   const found = getToolById(id);
   if (!found) throw new Error(`unknown tool ${id}`);
   return found;
+}
+
+/**
+ * Install one tool through the shipped path (`installTools`), reporting its
+ * result with every warning the run produced.
+ */
+function installOne(t: AIToolConfig, dir: string): InstallResult {
+  const run = installTools(dir, [t]);
+  const warnings = [...run.warnings, ...run.pointers.warnings];
+  const result = run.results[0];
+  if (!result) throw new Error("installTools returned no result");
+  return { ...result, warnings: warnings.length > 0 ? warnings : undefined };
 }
 
 /** Frontmatter of the packaged SKILL.md, read independently of the installer. */
@@ -80,7 +91,7 @@ function cleanupTempDir(dir: string): void {
   }
 }
 
-describe("installForTool", () => {
+describe("installTools for one tool", () => {
   let testDir: string;
 
   beforeEach(() => {
@@ -95,7 +106,7 @@ describe("installForTool", () => {
 
   describe("fresh installation", () => {
     it("should install default reviewers on fresh install", () => {
-      const result = installForTool(TEST_TOOL, testDir);
+      const result = installOne(TEST_TOOL, testDir);
 
       expect(result.success).toBe(true);
       expect(result.warnings).toBeUndefined();
@@ -116,7 +127,7 @@ describe("installForTool", () => {
     });
 
     it("should install config.yaml on fresh install", () => {
-      const result = installForTool(TEST_TOOL, testDir);
+      const result = installOne(TEST_TOOL, testDir);
 
       expect(result.success).toBe(true);
       const configPath = join(testDir, ".ocr", "config.yaml");
@@ -127,7 +138,7 @@ describe("installForTool", () => {
   describe("reviewer preservation", () => {
     it("should preserve all existing reviewers during update", () => {
       // First install
-      installForTool(TEST_TOOL, testDir);
+      installOne(TEST_TOOL, testDir);
 
       // Modify a default reviewer
       const principalPath = join(
@@ -143,7 +154,7 @@ describe("installForTool", () => {
       writeFileSync(principalPath, customContent);
 
       // Run update (second install)
-      const result = installForTool(TEST_TOOL, testDir);
+      const result = installOne(TEST_TOOL, testDir);
 
       expect(result.success).toBe(true);
       expect(result.warnings).toBeUndefined();
@@ -155,7 +166,7 @@ describe("installForTool", () => {
 
     it("should preserve custom reviewers during update", () => {
       // First install
-      installForTool(TEST_TOOL, testDir);
+      installOne(TEST_TOOL, testDir);
 
       // Add a custom reviewer
       const customReviewerPath = join(
@@ -171,7 +182,7 @@ describe("installForTool", () => {
       writeFileSync(customReviewerPath, customContent);
 
       // Run update (second install)
-      const result = installForTool(TEST_TOOL, testDir);
+      const result = installOne(TEST_TOOL, testDir);
 
       expect(result.success).toBe(true);
 
@@ -183,7 +194,7 @@ describe("installForTool", () => {
 
     it("should preserve modified default reviewers during update", () => {
       // First install
-      installForTool(TEST_TOOL, testDir);
+      installOne(TEST_TOOL, testDir);
 
       // Modify multiple default reviewers
       const reviewersDir = join(
@@ -203,7 +214,7 @@ describe("installForTool", () => {
       }
 
       // Run update
-      const result = installForTool(TEST_TOOL, testDir);
+      const result = installOne(TEST_TOOL, testDir);
 
       expect(result.success).toBe(true);
 
@@ -218,7 +229,7 @@ describe("installForTool", () => {
   describe("config.yaml preservation", () => {
     it("should preserve existing config.yaml during update", () => {
       // First install
-      installForTool(TEST_TOOL, testDir);
+      installOne(TEST_TOOL, testDir);
 
       // Modify config
       const configPath = join(testDir, ".ocr", "config.yaml");
@@ -226,7 +237,7 @@ describe("installForTool", () => {
       writeFileSync(configPath, customConfig);
 
       // Run update
-      const result = installForTool(TEST_TOOL, testDir);
+      const result = installOne(TEST_TOOL, testDir);
 
       expect(result.success).toBe(true);
 
@@ -239,7 +250,7 @@ describe("installForTool", () => {
   describe("warning generation", () => {
     it("should return warnings when reviewer files cannot be restored", () => {
       // First install
-      installForTool(TEST_TOOL, testDir);
+      installOne(TEST_TOOL, testDir);
 
       // Create a reviewer that we'll make unwritable after reading
       const reviewersDir = join(
@@ -258,7 +269,7 @@ describe("installForTool", () => {
         chmodSync(reviewersDir, 0o444);
 
         // Run update - should generate warnings
-        const result = installForTool(TEST_TOOL, testDir);
+        const result = installOne(TEST_TOOL, testDir);
 
         // Restore permissions for cleanup
         chmodSync(reviewersDir, 0o755);
@@ -266,7 +277,7 @@ describe("installForTool", () => {
         // On systems where chmod works, we expect warnings
         if (result.warnings && result.warnings.length > 0) {
           expect(
-            result.warnings.some((w) =>
+            result.warnings.some((w: string) =>
               w.includes("Could not restore reviewer"),
             ),
           ).toBe(true);
@@ -280,13 +291,13 @@ describe("installForTool", () => {
 
   describe("directory structure", () => {
     it("should create .ocr/sessions directory", () => {
-      installForTool(TEST_TOOL, testDir);
+      installOne(TEST_TOOL, testDir);
 
       expect(existsSync(join(testDir, ".ocr", "sessions"))).toBe(true);
     });
 
     it("should create .ocr/.gitignore", () => {
-      installForTool(TEST_TOOL, testDir);
+      installOne(TEST_TOOL, testDir);
 
       const gitignorePath = join(testDir, ".ocr", ".gitignore");
       expect(existsSync(gitignorePath)).toBe(true);
@@ -295,7 +306,7 @@ describe("installForTool", () => {
     });
 
     it("should install commands to tool-specific directory", () => {
-      installForTool(TEST_TOOL, testDir);
+      installOne(TEST_TOOL, testDir);
 
       // For flat-prefixed tools like Windsurf
       const commandsDir = join(testDir, ".windsurf/workflows");
@@ -305,11 +316,9 @@ describe("installForTool", () => {
   });
 });
 
-/** Install tools, then their pointers, as `init` and `update` do. */
+/** Install tools as `init` and `update` do: one plan through `installTools`. */
 function install(dir: string, ...ids: AIToolId[]) {
-  const tools = ids.map(tool);
-  for (const t of tools) installForTool(t, dir);
-  return installSkillPointers(dir, tools);
+  return installTools(dir, ids.map(tool)).pointers;
 }
 
 describe("skill pointers", () => {
@@ -357,8 +366,8 @@ describe("skill pointers", () => {
   });
 
   it("writes no pointer for a tool without a confirmed skills directory", () => {
-    installForTool(TEST_TOOL, testDir);
-    installSkillPointers(testDir, [TEST_TOOL]);
+    installOne(TEST_TOOL, testDir);
+    installTools(testDir, [TEST_TOOL]).pointers;
 
     expect(existsSync(join(testDir, ".windsurf/skills"))).toBe(false);
     expect(existsSync(join(testDir, ".agents"))).toBe(false);
@@ -399,6 +408,32 @@ describe("skill pointers", () => {
     expect(statSync(ref).mtime.getTime()).toBe(old.getTime());
   });
 
+  it("treats a CRLF checkout of an unchanged file as unchanged", () => {
+    install(testDir, "codex");
+    const path = pointer(".agents/skills");
+    const ref = join(testDir, ".codex/commands/ocr/review.md");
+    for (const p of [path, ref]) {
+      writeFileSync(p, readFileSync(p, "utf-8").replace(/\r?\n/g, "\r\n"));
+    }
+
+    const again = installTools(testDir, [tool("codex")]);
+
+    expect(again.pointers.written).toEqual([]);
+    expect(readFileSync(ref, "utf-8")).toContain("\r\n");
+  });
+
+  it("leaves a command reference OCR did not write untouched and warns", () => {
+    const ref = join(testDir, ".codex/commands/ocr/review.md");
+    mkdirSync(dirname(ref), { recursive: true });
+    writeFileSync(ref, "my own review command\n");
+
+    const run = installTools(testDir, [tool("codex")]);
+
+    expect(readFileSync(ref, "utf-8")).toBe("my own review command\n");
+    expect(run.results[0]?.success).toBe(true);
+    expect(run.pointers.warnings.join("\n")).toContain(".codex/commands/ocr/review.md");
+  });
+
   it("keeps the pointer out of a release's metadata.version bump", () => {
     const source = (version: string) =>
       `---\nname: ocr\ndescription: Review\nmetadata:\n  version: "${version}"\n---\nbody\n`;
@@ -414,11 +449,11 @@ describe("skill pointers", () => {
       `"${SKILL_POINTER_MARKER}" inline only.\n`;
     writeFileSync(path, foreign);
 
-    const result = installSkillPointers(testDir, [
+    const result = installTools(testDir, [
       tool("codex"),
       tool("cursor"),
       tool("gemini"),
-    ]);
+    ]).pointers;
 
     expect(readFileSync(path, "utf-8")).toBe(foreign);
     // Three tools share the directory; the warning is reported once.
@@ -431,8 +466,8 @@ describe("skill pointers", () => {
     mkdirSync(join(testDir, ".agents"), { recursive: true });
     writeFileSync(join(testDir, ".agents/skills"), "not a directory");
 
-    const toolResult = installForTool(tool("codex"), testDir);
-    const pointers = installSkillPointers(testDir, [tool("codex")]);
+    const toolResult = installOne(tool("codex"), testDir);
+    const pointers = installTools(testDir, [tool("codex")]).pointers;
 
     expect(toolResult.success).toBe(true);
     expect(existsSync(join(testDir, ".codex/commands/ocr/review.md"))).toBe(true);
@@ -472,6 +507,19 @@ describe("skill pointer planning and detection", () => {
     expect(plan("cursor")).toEqual([".agents/skills/ocr/SKILL.md"]);
     expect(plan("claude", "github-copilot", "opencode")).toEqual([".claude/skills/ocr/SKILL.md"]);
     expect(plan("claude", "gemini")).toEqual([
+      ".claude/skills/ocr/SKILL.md",
+      ".agents/skills/ocr/SKILL.md",
+    ]);
+  });
+
+  it("prefers a minimum cover in which no tool sees the skill twice", () => {
+    const plan = (...ids: AIToolId[]) => plannedSkillPointers(ids.map(tool));
+    const noAgents = [".claude/skills/ocr/SKILL.md", ".gemini/skills/ocr/SKILL.md"];
+    expect(plan("claude", "gemini", "cursor")).toEqual(noAgents);
+    expect(plan("claude", "gemini", "github-copilot")).toEqual(noAgents);
+    expect(plan("claude", "opencode", "gemini")).toEqual(noAgents);
+    // Unavoidable: Codex reads only `.agents`, Claude only `.claude`, Cursor both.
+    expect(plan("claude", "codex", "cursor")).toEqual([
       ".claude/skills/ocr/SKILL.md",
       ".agents/skills/ocr/SKILL.md",
     ]);
@@ -563,17 +611,28 @@ describe("skill pointer planning and detection", () => {
     install(testDir, "claude");
     install(testDir, "codex");
 
-    expect(findStaleSkillPointers(testDir, AI_TOOLS, plannedSkillPointers([tool("codex")]))).toEqual([
-      ".claude/skills/ocr/SKILL.md",
-    ]);
+    const stale = (...ids: AIToolId[]) => {
+      const selected = ids.map(tool);
+      return findStaleSkillPointers(testDir, AI_TOOLS, selected, {}, plannedSkillPointers(selected));
+    };
+    expect(stale("codex")).toEqual([".claude/skills/ocr/SKILL.md"]);
     // `.agents/skills` is still used by Codex, so it is not stale.
-    expect(
-      findStaleSkillPointers(testDir, AI_TOOLS, plannedSkillPointers([tool("claude"), tool("codex")])),
-    ).toEqual([]);
+    expect(stale("claude", "codex")).toEqual([]);
     // Claude Code + Cursor need only `.claude/skills`, so `.agents/skills` is now stale.
-    expect(
-      findStaleSkillPointers(testDir, AI_TOOLS, plannedSkillPointers([tool("claude"), tool("cursor")])),
-    ).toEqual([".agents/skills/ocr/SKILL.md"]);
+    expect(stale("claude", "cursor")).toEqual([".agents/skills/ocr/SKILL.md"]);
+  });
+
+  it("keeps the last pointer a tool reads when its planned pointer is foreign", () => {
+    install(testDir, "claude");
+    const foreign = join(testDir, ".agents/skills/ocr/SKILL.md");
+    mkdirSync(dirname(foreign), { recursive: true });
+    writeFileSync(foreign, "---\nname: ocr\n---\nmine\n");
+    const selected = [tool("codex"), tool("cursor")];
+
+    // The plan wants `.agents/skills` (foreign); Cursor still reads the old `.claude` pointer.
+    const run = installTools(testDir, selected);
+    expect(run.pointers.reached).toEqual([]);
+    expect(findStaleSkillPointers(testDir, AI_TOOLS, selected, {}, run.pointers.reached)).toEqual([]);
   });
 
   it("prunes only OCR-managed pointers and their empty directory", () => {
@@ -597,7 +656,7 @@ describe("skill pointer planning and detection", () => {
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, "---\nname: ocr\n---\nmine\n");
 
-    expect(findStaleSkillPointers(testDir, AI_TOOLS, [])).toEqual([]);
+    expect(findStaleSkillPointers(testDir, AI_TOOLS, [], {}, [])).toEqual([]);
   });
 });
 

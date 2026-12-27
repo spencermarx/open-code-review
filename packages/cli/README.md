@@ -165,11 +165,11 @@ ocr state sync                      # Rebuild state from filesystem
 | Windsurf | `.windsurf/` | — |
 | Other agents (`--tools agents`) | `.agents/` | `.agents/skills/` |
 
-OCR writes a small `ocr/SKILL.md` pointer to `.ocr/skills/SKILL.md` into the **fewest** of these directories that reach every tool you selected, so the agent can load OCR without a slash command and no tool sees the skill twice: Claude Code + Cursor get only `.claude/skills/`, Codex + Cursor only `.agents/skills/`, and Claude Code + Codex get one in each. `agents` is for agents not listed here that read `.agents/skills/`; it installs no slash commands.
+OCR writes a small `ocr/SKILL.md` pointer to `.ocr/skills/SKILL.md` into the **fewest** of these directories that reach every tool you selected, so the agent can load OCR without a slash command. Among equally small sets it picks one where no tool sees the skill twice: Claude Code + Cursor get only `.claude/skills/`, Codex + Cursor only `.agents/skills/`, Claude Code + Gemini CLI + Cursor get `.claude/skills/` and `.gemini/skills/`. Claude Code + Codex need one in each. `agents` is for agents not listed here that read `.agents/skills/`; it installs no slash commands.
 
-If the OCR Claude Code plugin is enabled (`ocr@aclarify` in `enabledPlugins` of `.claude/settings.json`, `.claude/settings.local.json` or `~/.claude/settings.json`), `ocr init` skips the Claude Code skill and commands, which the plugin already provides, and saves that as `toolOverrides.claude` in `.ocr/cli-config.json`. Delete the entry to install them anyway.
+If the OCR Claude Code plugin is enabled (`ocr@aclarify` in `enabledPlugins` of `.claude/settings.local.json`, `.claude/settings.json` or `~/.claude/settings.json`), `ocr init` and `ocr update` skip the Claude Code skill and commands, which the plugin already provides, and say which file enabled it. This is checked on every run and never saved, so a teammate without the plugin still gets them. To install them anyway, set `"toolOverrides": { "claude": { "skills": true, "commands": true } }` in `.ocr/cli-config.json`.
 
-`ocr update` rewrites only files whose content changed. It reports OCR pointers that no selected tool needs any more; `ocr update --prune` removes them. `--commands`, `--skills` and `--inject` limit the update to commands, skills (with their pointers) or instruction files.
+`ocr init` and `ocr update` rewrite only files whose content changed and never overwrite a file OCR did not write. It reports OCR pointers that no selected tool needs any more; `ocr update --prune` removes them. `--commands`, `--skills` and `--inject` limit the update to commands, skills (with their pointers) or instruction files.
 
 ## Updating
 
