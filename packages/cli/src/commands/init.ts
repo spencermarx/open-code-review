@@ -11,7 +11,7 @@ import {
 } from "../lib/config.js";
 import {
   installForTool,
-  detectInstalledTools,
+  defaultSelectedToolIds,
   findStaleSkillPointers,
   formatStalePointerWarnings,
   installSkillPointers,
@@ -23,7 +23,11 @@ import {
   formatStaleWarnings,
 } from "../lib/injector.js";
 import { printBanner } from "../lib/banner.js";
-import { setConfiguredToolIds, stampCliVersion } from "../lib/cli-config.js";
+import {
+  getConfiguredToolIds,
+  setConfiguredToolIds,
+  stampCliVersion,
+} from "../lib/cli-config.js";
 import { CLI_VERSION } from "../lib/version.js";
 import {
   checkDependencies,
@@ -68,10 +72,14 @@ export const initCommand = new Command("init")
         process.exit(1);
       }
     } else {
-      const installedTools = detectInstalledTools(targetDir, AI_TOOLS);
+      const preselected = defaultSelectedToolIds(
+        targetDir,
+        AI_TOOLS,
+        getConfiguredToolIds(targetDir),
+      );
 
       const choices = AI_TOOLS.map((tool) => {
-        const isInstalled = installedTools.some((t) => t.id === tool.id);
+        const isInstalled = preselected.includes(tool.id);
         return {
           name: isInstalled
             ? `${tool.name} ${chalk.dim("(detected)")}`
@@ -117,12 +125,22 @@ export const initCommand = new Command("init")
     const successful = results.filter((r) => r.success);
     const failed = results.filter((r) => !r.success);
 
+    // One pointer per skills directory, after the per-tool installs. A pointer
+    // problem is a warning; it never fails a tool.
+    const pointers = installSkillPointers(
+      targetDir,
+      successful.map((r) => r.tool),
+    );
+
     if (successful.length > 0) {
       console.log(chalk.green("✓ OCR installed successfully"));
       console.log();
 
       for (const result of successful) {
         console.log(`  ${chalk.green("✓")} ${result.tool.name}`);
+      }
+      for (const path of pointers.written) {
+        console.log(`  ${chalk.green("✓")} ${path}`);
       }
 
       // Save configured tools and stamp CLI version for drift detection
@@ -139,17 +157,7 @@ export const initCommand = new Command("init")
       }
     }
 
-    // Display warnings from preservation failures (relevant for re-init scenarios)
-    // One pointer per skills directory, after the per-tool installs. A pointer
-    // problem is a warning; it never fails a tool.
-    const pointers = installSkillPointers(
-      targetDir,
-      successful.map((r) => r.tool),
-    );
-    for (const path of pointers.written) {
-      console.log(`  ${chalk.green("✓")} ${path}`);
-    }
-
+    // Preservation and skill-pointer warnings (relevant for re-init scenarios)
     const allWarnings = [
       ...results.flatMap((r) => r.warnings ?? []),
       ...pointers.warnings,

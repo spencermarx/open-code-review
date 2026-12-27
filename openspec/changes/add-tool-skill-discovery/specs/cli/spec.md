@@ -69,9 +69,15 @@ The CLI SHALL write one thin OCR skill pointer, `<skillsDir>/ocr/SKILL.md`, per 
 - **THEN** the `agents` target is pre-selected
 - **AND** a bare `.agents/` directory without `skills/` does not pre-select it
 
+#### Scenario: Saved tools stay pre-selected on re-init
+
+- **GIVEN** a previous `ocr init --tools agents`
+- **WHEN** user runs `ocr init` interactively
+- **THEN** the `agents` target is pre-selected
+
 #### Scenario: Legacy update adopts agents only through an owned pointer
 
-- **GIVEN** no tools are saved in the CLI config and `.agents/skills/` exists without an OCR-managed pointer
+- **GIVEN** no tools are saved in the CLI config and `.agents/skills/` exists without an OCR-managed pointer, or with one that an adopted tool such as Codex accounts for
 - **WHEN** user runs `ocr update`
 - **THEN** the `agents` target is not adopted
 

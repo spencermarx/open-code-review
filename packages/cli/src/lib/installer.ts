@@ -225,10 +225,14 @@ export function isManagedSkillPointer(path: string): boolean {
   }
 }
 
+/** Distinct skills directories the given tools use, in registry order. */
+function plannedSkillsDirs(tools: AIToolConfig[]): string[] {
+  return [...new Set(tools.flatMap((t) => (t.skillsDir ? [t.skillsDir] : [])))];
+}
+
 /** Distinct pointer paths the given tools install, in registry order. */
 export function plannedSkillPointers(tools: AIToolConfig[]): string[] {
-  const dirs = tools.flatMap((t) => (t.skillsDir ? [t.skillsDir] : []));
-  return [...new Set(dirs)].map(skillPointerPath);
+  return plannedSkillsDirs(tools).map(skillPointerPath);
 }
 
 /** A planned pointer path exists and OCR did not write it, so it is left alone. */
@@ -255,8 +259,8 @@ export function installSkillPointers(
   tools: AIToolConfig[],
 ): SkillPointerInstallResult {
   const result: SkillPointerInstallResult = { written: [], warnings: [] };
-  const planned = plannedSkillPointers(tools);
-  if (planned.length === 0) return result;
+  const skillsDirs = plannedSkillsDirs(tools);
+  if (skillsDirs.length === 0) return result;
 
   let source: string;
   try {
@@ -268,7 +272,8 @@ export function installSkillPointers(
     return result;
   }
 
-  for (const relPath of planned) {
+  for (const skillsDir of skillsDirs) {
+    const relPath = skillPointerPath(skillsDir);
     if (isForeignSkillPointer(targetDir, relPath)) {
       result.warnings.push(
         `${relPath} exists and was not written by OCR — left untouched. Remove or rename it to install the OCR skill pointer.`,
@@ -276,7 +281,6 @@ export function installSkillPointers(
       continue;
     }
     try {
-      const skillsDir = relPath.slice(0, -"/ocr/SKILL.md".length);
       const dest = join(targetDir, relPath);
       ensureDir(dirname(dest));
       writeFileSync(dest, generateSkillPointer(source, skillsDir));
@@ -591,8 +595,13 @@ export function detectInstalledTools(
     // OCR's own pointer (written for e.g. Codex) is not a signal either.
     if (!tool.commands && tool.skillsDir) {
       try {
-        return readdirSync(join(targetDir, tool.skillsDir)).some(
-          (entry) => entry !== "ocr",
+        return readdirSync(join(targetDir, tool.skillsDir), {
+          withFileTypes: true,
+        }).some(
+          (entry) =>
+            entry.isDirectory() &&
+            entry.name !== "ocr" &&
+            !entry.name.startsWith("."),
         );
       } catch {
         return false;
@@ -657,8 +666,21 @@ export function resolveToolsToUpdate(
       tools.filter((t) => t.commands),
     ).map((t) => t.id),
   );
+  const adopted = tools.filter(
+    (tool) =>
+      tool.commands !== undefined &&
+      (configured.has(tool.id) || installed.has(tool.id)),
+  );
+  // An owned pointer in a shared directory cannot say which tool it was
+  // written for. Adopt a command-less target only when no adopted tool
+  // already accounts for that directory.
+  const coveredDirs = new Set(adopted.map((t) => t.skillsDir));
   return tools.filter(
-    (tool) => configured.has(tool.id) || installed.has(tool.id),
+    (tool) =>
+      adopted.includes(tool) ||
+      (tool.commands === undefined &&
+        configured.has(tool.id) &&
+        !coveredDirs.has(tool.skillsDir)),
   );
 }
 
@@ -686,4 +708,20 @@ export function formatStalePointerWarnings(paths: string[]): string[] {
     (path) =>
       `${path} is an OCR skill pointer that no selected tool uses — delete it if unwanted`,
   );
+}
+
+/**
+ * Tool ids the interactive `init` checks by default: those saved by a previous
+ * `init`, so re-running with the defaults keeps them, plus tools detected in
+ * the project since.
+ */
+export function defaultSelectedToolIds(
+  targetDir: string,
+  tools: AIToolConfig[],
+  savedToolIds: readonly string[],
+): string[] {
+  const detected = new Set(detectInstalledTools(targetDir, tools).map((t) => t.id));
+  return tools
+    .filter((t) => savedToolIds.includes(t.id) || detected.has(t.id))
+    .map((t) => t.id);
 }

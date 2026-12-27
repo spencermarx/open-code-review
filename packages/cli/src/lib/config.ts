@@ -216,9 +216,10 @@ export const AI_TOOLS: AIToolConfig[] = [
 ];
 
 /**
- * A line in the body of every OCR-generated skill pointer, matched as a whole
- * line. It marks the file as OCR-managed: a `SKILL.md` without it belongs to someone else and is never
- * overwritten or treated as an OCR install.
+ * A line in the body of every OCR-generated skill pointer, matched as a
+ * whole line. It marks the file as OCR-managed: a `SKILL.md` without it
+ * belongs to someone else and is never overwritten or treated as an OCR
+ * install.
  */
 export const SKILL_POINTER_MARKER = "This skill is managed by Open Code Review.";
 

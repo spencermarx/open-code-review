@@ -19,6 +19,7 @@ import {
   plannedSkillPointers,
   installSkillPointers,
   formatStalePointerWarnings,
+  defaultSelectedToolIds,
 } from "./installer";
 import {
   AI_TOOLS,
@@ -448,6 +449,29 @@ describe("skill pointer planning and detection", () => {
 
     mkdirSync(join(testDir, ".agents/skills/some-other-skill"));
     expect(detectInstalledTools(testDir, [tool("agents")]).map((t) => t.id)).toEqual(["agents"]);
+  });
+
+  it("ignores dotfiles and loose files when pre-selecting agents", () => {
+    mkdirSync(join(testDir, ".agents/skills/.cache"), { recursive: true });
+    writeFileSync(join(testDir, ".agents/skills/.DS_Store"), "");
+    writeFileSync(join(testDir, ".agents/skills/notes.md"), "");
+
+    expect(detectInstalledTools(testDir, [tool("agents")])).toEqual([]);
+  });
+
+  it("keeps saved tools checked on re-init, including an agents-only install", () => {
+    install(testDir, "agents");
+
+    expect(defaultSelectedToolIds(testDir, AI_TOOLS, ["agents"])).toEqual(["agents"]);
+    expect(defaultSelectedToolIds(testDir, AI_TOOLS, [])).toEqual([]);
+  });
+
+  it("does not adopt agents on a legacy update from a pointer written for Codex", () => {
+    install(testDir, "codex");
+
+    const ids = resolveToolsToUpdate(testDir, AI_TOOLS, []).map((t) => t.id);
+
+    expect(ids).toEqual(["codex"]);
   });
 
   it("uses saved tool ids for update when present", () => {

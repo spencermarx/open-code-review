@@ -137,6 +137,12 @@ export const updateCommand = new Command("update")
         const successful = results.filter((r) => r.success);
         const failed = results.filter((r) => !r.success);
 
+        // One pointer per skills directory; a problem with it is a warning.
+        const pointers = installSkillPointers(
+          targetDir,
+          successful.map((r) => r.tool),
+        );
+
         if (successful.length > 0) {
           console.log(chalk.green("  ✓ Commands and skills updated"));
           console.log(
@@ -144,6 +150,9 @@ export const updateCommand = new Command("update")
           );
           for (const result of successful) {
             console.log(`    ${chalk.green("✓")} ${result.tool.name}`);
+          }
+          for (const path of pointers.written) {
+            console.log(`    ${chalk.green("✓")} ${path}`);
           }
         }
 
@@ -157,16 +166,7 @@ export const updateCommand = new Command("update")
           }
         }
 
-        // Display warnings from preservation failures
-        // One pointer per skills directory; a problem with it is a warning.
-        const pointers = installSkillPointers(
-          targetDir,
-          results.filter((r) => r.success).map((r) => r.tool),
-        );
-        for (const path of pointers.written) {
-          console.log(`    ${chalk.green("✓")} ${path}`);
-        }
-
+        // Preservation and skill-pointer warnings
         const allWarnings = [
           ...results.flatMap((r) => r.warnings ?? []),
           ...pointers.warnings,

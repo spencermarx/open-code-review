@@ -155,7 +155,8 @@ describe("CLI smoke tests", () => {
       );
       expect(result.exitCode).toBe(0);
       expect(readFileSync(pointer, "utf-8")).toBe("---\nname: ocr\n---\nmine\n");
-      expect(result.stdout + result.stderr).toContain("Codex");
+      expect(result.stdout).toContain("Commands and skills updated");
+      expect(result.stdout).toContain("Codex");
       expect(result.stderr).not.toContain("Some updates failed");
     });
 
