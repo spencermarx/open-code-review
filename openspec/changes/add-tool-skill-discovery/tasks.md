@@ -14,10 +14,10 @@
 
 ## 3. Refactor onto a plan (no behaviour change)
 
-- [ ] 3.1 Pure planner `planInstall(registry, selection, disk) → Artifact[]` with `{ path, surface, content, providedFor }`.
-- [ ] 3.2 One writer per surface kind (command reference, skill pointer); replace the repeated `strategy` switches.
-- [ ] 3.3 Executor: write, skip foreign files, report; `init`, `update` and dry-run all consume the plan.
-- [ ] 3.4 Existing unit and e2e tests pass unchanged.
+- [x] 3.1 Pure planner `planInstall(registry, selection, disk) → Artifact[]` with `{ path, surface, content, providedFor }`.
+- [x] 3.2 One writer per surface kind (command reference, skill pointer); replace the repeated `strategy` switches.
+- [ ] 3.3 Executor: write, skip foreign files, report (`applyPlan` done); `init`, `update` and dry-run all consume one plan (remaining).
+- [x] 3.4 Existing unit and e2e tests pass unchanged.
 
 ## 4. New rules (test-first)
 

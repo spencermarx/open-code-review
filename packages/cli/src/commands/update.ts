@@ -4,6 +4,7 @@ import ora from "ora";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { AI_TOOLS } from "../lib/config.js";
+import { COMMAND_NAMING } from "../lib/install-plan.js";
 import {
   installForTool,
   resolveToolsToUpdate,
@@ -112,8 +113,7 @@ export const updateCommand = new Command("update")
         );
         for (const tool of toolsToUpdate) {
           if (!tool.commands) continue;
-          const pattern =
-            tool.commands.strategy === "flat-prefixed" ? "ocr-*.md" : "ocr/";
+          const { pattern } = COMMAND_NAMING[tool.commands.strategy];
           console.log(
             chalk.dim(`    • ${tool.commands.dir}/${pattern} (commands)`),
           );

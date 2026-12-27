@@ -7,14 +7,25 @@ import {
   readFileSync,
   unlinkSync,
 } from "node:fs";
-import { join, dirname, posix } from "node:path";
+import { join, dirname } from "node:path";
 import { createRequire } from "node:module";
 import {
   skillPointerPath,
   SKILL_POINTER_MARKER,
   type AIToolConfig,
-  type CommandStrategy,
 } from "./config.js";
+import {
+  COMMAND_NAMING,
+  extractDescription,
+  normalizeCommandName,
+  planCommandReferences,
+  planSkillPointers,
+  plannedSkillsDirs,
+  type Artifact,
+  type CanonicalCommand,
+} from "./install-plan.js";
+
+export { generateSkillPointer } from "./install-plan.js";
 import { ensureGitignore } from "./gitignore.js";
 import type { ReviewersMeta, ReviewerMeta, ReviewerTier } from "@open-code-review/persistence/state";
 import { parseTeamConfigYaml } from "@open-code-review/config/team-config";
@@ -71,32 +82,53 @@ function copyFileSafe(src: string, dest: string): boolean {
   }
 }
 
-/**
- * Generate a reference file that points to the central .ocr/commands/ location
- */
-function generateCommandReference(
-  commandName: string,
-  description: string,
-): string {
-  const baseName = commandName.replace(/\.md$/, "").replace(/^ocr-/, "");
-  return `---
-description: ${description}
----
-
-# OCR: ${baseName.charAt(0).toUpperCase() + baseName.slice(1)}
-
-This command is managed by Open Code Review.
-
-**Execute this command by reading and following:** \`.ocr/commands/${baseName}.md\`
-`;
+/** The packaged commands, as the plan's canonical command list. */
+function loadCanonicalCommands(commandsSource: string): CanonicalCommand[] {
+  return readdirSync(commandsSource)
+    .filter((f) => f.endsWith(".md"))
+    .map((file) => ({
+      name: normalizeCommandName(file),
+      description: extractDescription(
+        readFileSync(join(commandsSource, file), "utf-8"),
+      ),
+    }));
 }
 
+export type ApplyPlanResult = {
+  written: Artifact[];
+  /** Skill pointers left alone because a file OCR did not write is in the way. */
+  foreign: Artifact[];
+  failed: { artifact: Artifact; error: string }[];
+};
+
 /**
- * Extract description from command frontmatter
+ * The one writer for plan artifacts. A skill pointer never replaces a
+ * `SKILL.md` OCR did not write; command references are OCR-owned paths.
  */
-function extractDescription(content: string): string {
-  const match = content.match(/^---[\s\S]*?description:\s*(.+?)\n/m);
-  return match?.[1]?.trim() ?? "OCR command";
+export function applyPlan(
+  targetDir: string,
+  artifacts: readonly Artifact[],
+): ApplyPlanResult {
+  const result: ApplyPlanResult = { written: [], foreign: [], failed: [] };
+  for (const artifact of artifacts) {
+    if (
+      artifact.surface === "skill-pointer" &&
+      isForeignSkillPointer(targetDir, artifact.path)
+    ) {
+      result.foreign.push(artifact);
+      continue;
+    }
+    try {
+      const dest = join(targetDir, artifact.path);
+      ensureDir(dirname(dest));
+      writeFileSync(dest, artifact.content);
+      result.written.push(artifact);
+    } catch (err) {
+      const error = err instanceof Error ? err.message : "unknown error";
+      result.failed.push({ artifact, error });
+    }
+  }
+  return result;
 }
 
 /**
@@ -117,100 +149,19 @@ function installCommandsForTool(
       f.endsWith(".md"),
     );
 
-    // First, install all commands to central .ocr/commands/
     for (const file of commandFiles) {
-      const srcPath = join(commandsSource, file);
-      // Normalize name (remove ocr- prefix if present)
-      const normalizedName = file.replace(/^ocr-/, "");
-      const centralPath = join(centralCommandsDir, normalizedName);
-      if (!copyFileSafe(srcPath, centralPath)) {
+      const centralPath = join(centralCommandsDir, normalizeCommandName(file));
+      if (!copyFileSafe(join(commandsSource, file), centralPath)) {
         return false;
       }
     }
 
     // Targets without a commands dir (e.g. `agents`) get only the central copies.
-    if (!tool.commands) {
-      return true;
-    }
-    const { dir, strategy } = tool.commands;
-
-    // Then, create reference files in the tool-specific directory
-    for (const file of commandFiles) {
-      const content = readFileSync(join(commandsSource, file), "utf-8");
-      const normalizedName = file.replace(/^ocr-/, "");
-      const refContent = generateCommandReference(
-        normalizedName,
-        extractDescription(content),
-      );
-      const refPath = join(
-        targetDir,
-        dir,
-        commandReferenceFile(strategy, normalizedName),
-      );
-      ensureDir(dirname(refPath));
-      writeFileSync(refPath, refContent);
-    }
-
-    return true;
+    const refs = planCommandReferences([tool], loadCanonicalCommands(commandsSource));
+    return applyPlan(targetDir, refs).failed.length === 0;
   } catch {
     return false;
   }
-}
-
-/**
- * Path of one command reference file, relative to the tool's commands dir:
- * - subdirectory:  `ocr/review.md`  → `/ocr:review`
- * - flat-prefixed: `ocr-review.md`  → `/ocr-review`
- */
-function commandReferenceFile(strategy: CommandStrategy, name: string): string {
-  switch (strategy) {
-    case "subdirectory":
-      return join("ocr", name);
-    case "flat-prefixed":
-      return `ocr-${name}`;
-    default: {
-      const unreachable: never = strategy;
-      throw new Error(`Unknown command strategy: ${String(unreachable)}`);
-    }
-  }
-}
-
-/**
- * Generate the thin pointer skill written to `<skillsDir>/ocr/SKILL.md`. The
- * frontmatter is copied verbatim from the packaged SKILL.md, so `name`,
- * `description` and `metadata.version` never drift; the body defers to the
- * single source of truth in `.ocr/skills/SKILL.md`. The body reuses the
- * source's line ending so the file is never mixed CRLF/LF.
- *
- * The target is given both from the project root and relative to the pointer,
- * because OCR installs into the directory `ocr init` ran in, which need not be
- * the repository root (e.g. a monorepo sub-package).
- */
-export function generateSkillPointer(
-  sourceSkillContent: string,
-  skillsDir: string,
-): string {
-  const match = sourceSkillContent.match(/^---\r?\n[\s\S]*?\r?\n---\r?\n/);
-  if (!match) {
-    throw new Error("Packaged SKILL.md has no frontmatter block");
-  }
-  const frontmatter = match[0];
-  const eol = frontmatter.endsWith("\r\n") ? "\r\n" : "\n";
-  const relative = posix.relative(`${skillsDir}/ocr`, ".ocr/skills/SKILL.md");
-  const body = [
-    "",
-    "# OCR: Code Review",
-    "",
-    SKILL_POINTER_MARKER,
-    "",
-    "**Execute this skill by reading and following:** `.ocr/skills/SKILL.md` in the " +
-      `project root (\`${relative}\` from this file's directory).`,
-    "",
-    "If that file does not exist, OCR is not set up in this project — tell the user " +
-      "to run `ocr init`.",
-    "",
-  ];
-  return frontmatter + body.join(eol);
 }
 
 /** Is the file at `path` an OCR-generated skill pointer (has the marker line)? */
@@ -223,11 +174,6 @@ export function isManagedSkillPointer(path: string): boolean {
   } catch {
     return false;
   }
-}
-
-/** Distinct skills directories the given tools use, in registry order. */
-function plannedSkillsDirs(tools: AIToolConfig[]): string[] {
-  return [...new Set(tools.flatMap((t) => (t.skillsDir ? [t.skillsDir] : [])))];
 }
 
 /** Distinct pointer paths the given tools install, in registry order. */
@@ -259,36 +205,29 @@ export function installSkillPointers(
   tools: AIToolConfig[],
 ): SkillPointerInstallResult {
   const result: SkillPointerInstallResult = { written: [], warnings: [] };
-  const skillsDirs = plannedSkillsDirs(tools);
-  if (skillsDirs.length === 0) return result;
+  if (plannedSkillsDirs(tools).length === 0) return result;
 
-  let source: string;
+  let artifacts: Artifact[];
   try {
     const sourcePath = join(getAgentsPackagePath(), "skills", "ocr", "SKILL.md");
-    source = readFileSync(sourcePath, "utf-8");
+    artifacts = planSkillPointers(tools, readFileSync(sourcePath, "utf-8"));
   } catch (err) {
     const msg = err instanceof Error ? err.message : "unknown error";
     result.warnings.push(`Could not read the packaged OCR SKILL.md: ${msg}`);
     return result;
   }
 
-  for (const skillsDir of skillsDirs) {
-    const relPath = skillPointerPath(skillsDir);
-    if (isForeignSkillPointer(targetDir, relPath)) {
-      result.warnings.push(
-        `${relPath} exists and was not written by OCR — left untouched. Remove or rename it to install the OCR skill pointer.`,
-      );
-      continue;
-    }
-    try {
-      const dest = join(targetDir, relPath);
-      ensureDir(dirname(dest));
-      writeFileSync(dest, generateSkillPointer(source, skillsDir));
-      result.written.push(relPath);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "unknown error";
-      result.warnings.push(`Could not write the OCR skill pointer ${relPath}: ${msg}`);
-    }
+  const applied = applyPlan(targetDir, artifacts);
+  result.written = applied.written.map((a) => a.path);
+  for (const artifact of applied.foreign) {
+    result.warnings.push(
+      `${artifact.path} exists and was not written by OCR — left untouched. Remove or rename it to install the OCR skill pointer.`,
+    );
+  }
+  for (const { artifact, error } of applied.failed) {
+    result.warnings.push(
+      `Could not write the OCR skill pointer ${artifact.path}: ${error}`,
+    );
   }
   return result;
 }
@@ -628,17 +567,10 @@ export function detectConfiguredTools(
         isManagedSkillPointer(join(targetDir, skillPointerPath(tool.skillsDir)))
       );
     }
-    const commandsDir = join(targetDir, tool.commands.dir);
-    switch (tool.commands.strategy) {
-      case "subdirectory":
-        return existsSync(join(commandsDir, "ocr"));
-      case "flat-prefixed":
-        return existsSync(join(commandsDir, "ocr-review.md"));
-      default: {
-        const unreachable: never = tool.commands.strategy;
-        throw new Error(`Unknown command strategy: ${String(unreachable)}`);
-      }
-    }
+    const { dir, strategy } = tool.commands;
+    return existsSync(
+      join(targetDir, dir, COMMAND_NAMING[strategy].installedMarker),
+    );
   });
 }
 
