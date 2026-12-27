@@ -1,26 +1,36 @@
 # Tasks: add-tool-skill-discovery
 
-## 1. Registry
+## 1. Registry (done in the first iteration of PR #81)
 
-- [x] 1.1 `config.ts`: replace `commandsDir` + `commandStrategy` with optional `commands: { dir, strategy }`; make `skillsDir` optional and set it only for vendor-confirmed tools; add the `agents` entry; add `SKILL_POINTER_MARKER` and `skillPointerPath()`.
-- [x] 1.2 `config.test.ts`: `agents` parses and is in `all`; every declared `skillsDir` is one of the confirmed directories; `agents` has no commands.
+- [x] 1.1 `config.ts`: optional `commands: { dir, strategy }`; `agents` entry; `SKILL_POINTER_MARKER`, `skillPointerPath()`.
+- [x] 1.2 `config.test.ts`: `agents` parses and is in `all`; `agents` has no commands.
 
-## 2. Installer
+## 2. First iteration (shipped on the branch, to be reshaped)
 
-- [x] 2.1 Write command reference files only for tools with `commands`; always populate `.ocr/commands/`.
-- [x] 2.2 `generateSkillPointer()`: frontmatter verbatim, source line endings, marker line, root-anchored pointer.
-- [x] 2.3 Write the pointer for tools with `skillsDir`; leave a foreign `SKILL.md` untouched with a warning.
-- [x] 2.4 Pre-select `agents` by `.agents/skills/`, not a bare `.agents/`.
-- [x] 2.5 `detectConfiguredTools`, `resolveToolsToUpdate`, `findStaleSkillPointers` (by directory, not by tool).
-- [x] 2.6 Unit tests for all of the above.
+- [x] 2.1 Command references only for tools with `commands`; `.ocr/commands/` always populated.
+- [x] 2.2 Pointer generation, foreign-file protection, once-per-directory install, warnings instead of failures.
+- [x] 2.3 `agents` pre-selection, saved-tool pre-selection, legacy update resolution, stale-pointer warnings.
+- [x] 2.4 `init` / `update` wiring, dry-run listing, README tables, unit + e2e tests.
 
-## 3. Commands
+## 3. Refactor onto a plan (no behaviour change)
 
-- [x] 3.1 `update.ts`: use `resolveToolsToUpdate`; dry-run lists pointers; warn on stale pointers; de-duplicate warnings.
-- [x] 3.2 `init.ts`: list tool ids in `--tools` help; next steps for command-less installs; warn on stale pointers.
-- [x] 3.3 E2E coverage in `cli-e2e`.
+- [ ] 3.1 Pure planner `planInstall(registry, selection, disk) → Artifact[]` with `{ path, surface, content, providedFor }`.
+- [ ] 3.2 One writer per surface kind (command reference, skill pointer); replace the repeated `strategy` switches.
+- [ ] 3.3 Executor: write, skip foreign files, report; `init`, `update` and dry-run all consume the plan.
+- [ ] 3.4 Existing unit and e2e tests pass unchanged.
 
-## 4. Docs and validation
+## 4. New rules (test-first)
 
-- [x] 4.1 README tool tables.
-- [x] 4.2 `nx run-many -t typecheck lint test` and `cli-e2e`.
+- [ ] 4.1 `skillsDir` → `skillsDirs` (every vendor-documented dir); minimum cover of selected tools; tests for Claude+Cursor, Codex+Cursor, Claude+Codex.
+- [ ] 4.2 Pointer frontmatter carries only `name` and `description`.
+- [ ] 4.3 Executor writes only when content changed; re-run is a no-op.
+- [ ] 4.4 Plugin detection (`ocr@aclarify` in three settings files) → `toolOverrides` in `cli-config.json`; `init` message; `update` honours saved override.
+- [ ] 4.5 `update --commands|--skills|--inject` filter the plan by surface.
+- [ ] 4.6 Stale pointers from the plan; `update --prune` removes OCR-managed ones only.
+- [ ] 4.7 E2E coverage for 4.1, 4.4, 4.5, 4.6.
+
+## 5. Docs and validation
+
+- [ ] 5.1 README tool tables (`skillsDirs`, plugin note, `--prune`).
+- [ ] 5.2 `nx run-many -t typecheck lint test` and `cli-e2e`.
+- [ ] 5.3 One `ocr-review-loop` on PR #81 to APPROVE.
