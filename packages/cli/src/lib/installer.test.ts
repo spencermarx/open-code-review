@@ -17,6 +17,8 @@ import {
   resolveToolsToUpdate,
   findStaleSkillPointers,
   plannedSkillPointers,
+  installSkillPointers,
+  formatStalePointerWarnings,
 } from "./installer";
 import {
   AI_TOOLS,
@@ -295,6 +297,13 @@ describe("installForTool", () => {
   });
 });
 
+/** Install tools, then their pointers, as `init` and `update` do. */
+function install(dir: string, ...ids: AIToolId[]) {
+  const tools = ids.map(tool);
+  for (const t of tools) installForTool(t, dir);
+  return installSkillPointers(dir, tools);
+}
+
 describe("skill pointers", () => {
   let testDir: string;
 
@@ -309,24 +318,25 @@ describe("skill pointers", () => {
   const pointer = (dir: string) => join(testDir, dir, "ocr", "SKILL.md");
 
   it("writes a pointer whose frontmatter is the packaged SKILL.md frontmatter", () => {
-    const result = installForTool(tool("codex"), testDir);
+    const result = install(testDir, "codex");
 
-    expect(result.success).toBe(true);
+    expect(result.written).toEqual([".agents/skills/ocr/SKILL.md"]);
     const content = readFileSync(pointer(".agents/skills"), "utf-8");
     expect(content.startsWith(packagedFrontmatter())).toBe(true);
     expect(content).toContain("name: ocr");
     expect(content.split("\n")).toContain(SKILL_POINTER_MARKER);
-    expect(content).toContain("`.ocr/skills/SKILL.md` at the repository root");
+    expect(content).toContain("`.ocr/skills/SKILL.md` in the project root");
+    expect(content).toContain("`../../../.ocr/skills/SKILL.md` from this file's directory");
   });
 
   it("still installs Codex commands alongside the pointer", () => {
-    installForTool(tool("codex"), testDir);
+    install(testDir, "codex");
 
     expect(existsSync(join(testDir, ".codex/commands/ocr/review.md"))).toBe(true);
   });
 
   it("writes Claude Code's pointer to .claude/skills and nothing to .agents", () => {
-    installForTool(tool("claude"), testDir);
+    install(testDir, "claude");
 
     expect(existsSync(pointer(".claude/skills"))).toBe(true);
     expect(existsSync(join(testDir, ".agents"))).toBe(false);
@@ -334,15 +344,15 @@ describe("skill pointers", () => {
 
   it("writes no pointer for a tool without a confirmed skills directory", () => {
     installForTool(TEST_TOOL, testDir);
+    installSkillPointers(testDir, [TEST_TOOL]);
 
     expect(existsSync(join(testDir, ".windsurf/skills"))).toBe(false);
     expect(existsSync(join(testDir, ".agents"))).toBe(false);
   });
 
   it("gives the agents target a pointer and no command reference files", () => {
-    const result = installForTool(tool("agents"), testDir);
+    install(testDir, "agents");
 
-    expect(result.success).toBe(true);
     expect(existsSync(pointer(".agents/skills"))).toBe(true);
     expect(existsSync(join(testDir, ".agents/commands"))).toBe(false);
     expect(existsSync(join(testDir, ".ocr/commands/review.md"))).toBe(true);
@@ -353,7 +363,7 @@ describe("skill pointers", () => {
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, `---\nname: ocr\n---\n\n${SKILL_POINTER_MARKER}\nold body\n`);
 
-    installForTool(tool("codex"), testDir);
+    install(testDir, "codex");
 
     const content = readFileSync(path, "utf-8");
     expect(content).not.toContain("old body");
@@ -367,35 +377,43 @@ describe("skill pointers", () => {
       `"${SKILL_POINTER_MARKER}" inline only.\n`;
     writeFileSync(path, foreign);
 
-    const result = installForTool(tool("codex"), testDir);
+    const result = installSkillPointers(testDir, [
+      tool("codex"),
+      tool("cursor"),
+      tool("gemini"),
+    ]);
 
-    expect(result.success).toBe(true);
     expect(readFileSync(path, "utf-8")).toBe(foreign);
-    expect(result.warnings?.some((w) => w.includes(".agents/skills/ocr/SKILL.md"))).toBe(true);
+    // Three tools share the directory; the warning is reported once.
+    expect(result.warnings).toHaveLength(1);
+    expect(result.warnings[0]).toContain(".agents/skills/ocr/SKILL.md");
   });
 
-  it("reports a failure when the pointer cannot be written", () => {
+  it("warns, without failing the tool, when the pointer cannot be written", () => {
     // A file where the skills directory should be makes the write fail.
     mkdirSync(join(testDir, ".agents"), { recursive: true });
     writeFileSync(join(testDir, ".agents/skills"), "not a directory");
 
-    const result = installForTool(tool("codex"), testDir);
+    const toolResult = installForTool(tool("codex"), testDir);
+    const pointers = installSkillPointers(testDir, [tool("codex")]);
 
-    expect(result.success).toBe(false);
-    expect(result.error).toContain(".agents/skills/ocr/SKILL.md");
+    expect(toolResult.success).toBe(true);
+    expect(existsSync(join(testDir, ".codex/commands/ocr/review.md"))).toBe(true);
+    expect(pointers.written).toEqual([]);
+    expect(pointers.warnings[0]).toContain(".agents/skills/ocr/SKILL.md");
   });
 });
 
 describe("generateSkillPointer", () => {
   it("keeps CRLF line endings throughout when the source uses them", () => {
-    const out = generateSkillPointer("---\r\nname: ocr\r\n---\r\nbody\r\n");
+    const out = generateSkillPointer("---\r\nname: ocr\r\n---\r\nbody\r\n", ".agents/skills");
 
     expect(out.startsWith("---\r\nname: ocr\r\n---\r\n")).toBe(true);
     expect(out.replace(/\r\n/g, "")).not.toContain("\n");
   });
 
   it("rejects a source without frontmatter", () => {
-    expect(() => generateSkillPointer("# no frontmatter\n")).toThrow();
+    expect(() => generateSkillPointer("# no frontmatter\n", ".agents/skills")).toThrow();
   });
 });
 
@@ -420,11 +438,15 @@ describe("skill pointer planning and detection", () => {
     ]);
   });
 
-  it("pre-selects agents only when .agents/skills exists", () => {
+  it("pre-selects agents only when .agents/skills holds skills other than OCR's", () => {
     mkdirSync(join(testDir, ".agents"), { recursive: true });
     expect(detectInstalledTools(testDir, [tool("agents")])).toEqual([]);
 
-    mkdirSync(join(testDir, ".agents/skills"));
+    // OCR's own pointer, written for Codex, is not a signal.
+    install(testDir, "codex");
+    expect(detectInstalledTools(testDir, [tool("agents")])).toEqual([]);
+
+    mkdirSync(join(testDir, ".agents/skills/some-other-skill"));
     expect(detectInstalledTools(testDir, [tool("agents")]).map((t) => t.id)).toEqual(["agents"]);
   });
 
@@ -443,7 +465,7 @@ describe("skill pointer planning and detection", () => {
   });
 
   it("adopts agents on a legacy update through a pointer OCR owns", () => {
-    installForTool(tool("agents"), testDir);
+    install(testDir, "agents");
 
     const ids = resolveToolsToUpdate(testDir, AI_TOOLS, []).map((t) => t.id);
 
@@ -451,8 +473,8 @@ describe("skill pointer planning and detection", () => {
   });
 
   it("reports a managed pointer in a directory no selected tool uses", () => {
-    installForTool(tool("claude"), testDir);
-    installForTool(tool("codex"), testDir);
+    install(testDir, "claude");
+    install(testDir, "codex");
 
     expect(findStaleSkillPointers(testDir, AI_TOOLS, ["codex"])).toEqual([
       ".claude/skills/ocr/SKILL.md",
@@ -467,5 +489,13 @@ describe("skill pointer planning and detection", () => {
     writeFileSync(path, "---\nname: ocr\n---\nmine\n");
 
     expect(findStaleSkillPointers(testDir, AI_TOOLS, [])).toEqual([]);
+  });
+});
+
+describe("formatStalePointerWarnings", () => {
+  it("names each stale pointer", () => {
+    expect(formatStalePointerWarnings([".claude/skills/ocr/SKILL.md"])).toEqual([
+      ".claude/skills/ocr/SKILL.md is an OCR skill pointer that no selected tool uses — delete it if unwanted",
+    ]);
   });
 });

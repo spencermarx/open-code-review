@@ -6,7 +6,7 @@
  * stdout content, and filesystem side effects.
  */
 
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, it, expect, afterAll } from "vitest";
 import { spawnCli } from "./helpers/spawn-cli.js";
@@ -101,7 +101,7 @@ describe("CLI smoke tests", () => {
 
       expect(result.exitCode).toBe(0);
       expect(readFileSync(pointerIn(project.dir, ".agents/skills"), "utf-8")).toContain(
-        "`.ocr/skills/SKILL.md` at the repository root",
+        "`.ocr/skills/SKILL.md` in the project root",
       );
       expect(existsSync(pointerIn(project.dir, ".claude/skills"))).toBe(true);
       expect(existsSync(resolve(project.dir, ".codex", "commands", "ocr", "review.md"))).toBe(true);
@@ -139,6 +139,24 @@ describe("CLI smoke tests", () => {
       );
       expect(result.exitCode).toBe(0);
       expect(readFileSync(pointer, "utf-8")).toBe(fresh);
+    });
+
+    it("ocr update --dry-run flags a SKILL.md OCR did not write, and update leaves it", async () => {
+      const project = tracked(createTempProject());
+      await spawnCli(["init", "--tools", "codex"], { cwd: project.dir });
+      const pointer = pointerIn(project.dir, ".agents/skills");
+      writeFileSync(pointer, "---\nname: ocr\n---\nmine\n");
+
+      const dryRun = await spawnCli(["update", "--dry-run"], { cwd: project.dir });
+      const result = await spawnCli(["update"], { cwd: project.dir });
+
+      expect(dryRun.stdout).toContain(
+        ".agents/skills/ocr/SKILL.md (not written by OCR — will be left untouched)",
+      );
+      expect(result.exitCode).toBe(0);
+      expect(readFileSync(pointer, "utf-8")).toBe("---\nname: ocr\n---\nmine\n");
+      expect(result.stdout + result.stderr).toContain("Codex");
+      expect(result.stderr).not.toContain("Some updates failed");
     });
 
     it("ocr init --help lists the valid tool ids", async () => {

@@ -7,7 +7,7 @@ import {
   readFileSync,
   unlinkSync,
 } from "node:fs";
-import { join, dirname } from "node:path";
+import { join, dirname, posix } from "node:path";
 import { createRequire } from "node:module";
 import {
   skillPointerPath,
@@ -181,25 +181,33 @@ function commandReferenceFile(strategy: CommandStrategy, name: string): string {
  * `description` and `metadata.version` never drift; the body defers to the
  * single source of truth in `.ocr/skills/SKILL.md`. The body reuses the
  * source's line ending so the file is never mixed CRLF/LF.
+ *
+ * The target is given both from the project root and relative to the pointer,
+ * because OCR installs into the directory `ocr init` ran in, which need not be
+ * the repository root (e.g. a monorepo sub-package).
  */
-export function generateSkillPointer(sourceSkillContent: string): string {
+export function generateSkillPointer(
+  sourceSkillContent: string,
+  skillsDir: string,
+): string {
   const match = sourceSkillContent.match(/^---\r?\n[\s\S]*?\r?\n---\r?\n/);
   if (!match) {
     throw new Error("Packaged SKILL.md has no frontmatter block");
   }
   const frontmatter = match[0];
   const eol = frontmatter.endsWith("\r\n") ? "\r\n" : "\n";
+  const relative = posix.relative(`${skillsDir}/ocr`, ".ocr/skills/SKILL.md");
   const body = [
     "",
     "# OCR: Code Review",
     "",
     SKILL_POINTER_MARKER,
     "",
-    "**Execute this skill by reading and following:** `.ocr/skills/SKILL.md` at the " +
-      "repository root (not relative to this skill's directory).",
+    "**Execute this skill by reading and following:** `.ocr/skills/SKILL.md` in the " +
+      `project root (\`${relative}\` from this file's directory).`,
     "",
-    "If `.ocr/skills/SKILL.md` does not exist at the repository root, OCR is not set up " +
-      "in this project — tell the user to run `ocr init`.",
+    "If that file does not exist, OCR is not set up in this project — tell the user " +
+      "to run `ocr init`.",
     "",
   ];
   return frontmatter + body.join(eol);
@@ -217,40 +225,68 @@ export function isManagedSkillPointer(path: string): boolean {
   }
 }
 
-type SkillPointerResult =
-  | { status: "written" }
-  | { status: "skipped"; warning: string }
-  | { status: "failed"; error: string };
+/** Distinct pointer paths the given tools install, in registry order. */
+export function plannedSkillPointers(tools: AIToolConfig[]): string[] {
+  const dirs = tools.flatMap((t) => (t.skillsDir ? [t.skillsDir] : []));
+  return [...new Set(dirs)].map(skillPointerPath);
+}
+
+/** A planned pointer path exists and OCR did not write it, so it is left alone. */
+export function isForeignSkillPointer(targetDir: string, relPath: string): boolean {
+  const path = join(targetDir, relPath);
+  return existsSync(path) && !isManagedSkillPointer(path);
+}
+
+export type SkillPointerInstallResult = {
+  written: string[];
+  /** Problems that left a pointer unwritten. Never fails a tool's install. */
+  warnings: string[];
+};
 
 /**
- * Write the pointer skill into `skillsDir`. A pre-existing `SKILL.md` that
- * OCR did not write is left untouched and reported as a warning.
+ * Write one pointer per distinct skills directory of `tools`. The pointer is
+ * a per-directory artifact shared by several tools, so it is installed once,
+ * after the per-tool installs, and a problem with it is a warning: the tools'
+ * commands and instruction files are unaffected. A `SKILL.md` OCR did not
+ * write is left untouched.
  */
-function installSkillPointer(
-  skillsDir: string,
-  ocrSkillsSource: string,
+export function installSkillPointers(
   targetDir: string,
-): SkillPointerResult {
-  const relPath = skillPointerPath(skillsDir);
-  const dest = join(targetDir, relPath);
-  if (existsSync(dest) && !isManagedSkillPointer(dest)) {
-    return {
-      status: "skipped",
-      warning: `${relPath} exists and was not written by OCR — left untouched. Remove or rename it to install the OCR skill pointer.`,
-    };
-  }
+  tools: AIToolConfig[],
+): SkillPointerInstallResult {
+  const result: SkillPointerInstallResult = { written: [], warnings: [] };
+  const planned = plannedSkillPointers(tools);
+  if (planned.length === 0) return result;
+
+  let source: string;
   try {
-    const source = readFileSync(join(ocrSkillsSource, "SKILL.md"), "utf-8");
-    ensureDir(dirname(dest));
-    writeFileSync(dest, generateSkillPointer(source));
-    return { status: "written" };
+    const sourcePath = join(getAgentsPackagePath(), "skills", "ocr", "SKILL.md");
+    source = readFileSync(sourcePath, "utf-8");
   } catch (err) {
     const msg = err instanceof Error ? err.message : "unknown error";
-    return {
-      status: "failed",
-      error: `Failed to install OCR skill pointer to ${relPath}: ${msg}`,
-    };
+    result.warnings.push(`Could not read the packaged OCR SKILL.md: ${msg}`);
+    return result;
   }
+
+  for (const relPath of planned) {
+    if (isForeignSkillPointer(targetDir, relPath)) {
+      result.warnings.push(
+        `${relPath} exists and was not written by OCR — left untouched. Remove or rename it to install the OCR skill pointer.`,
+      );
+      continue;
+    }
+    try {
+      const skillsDir = relPath.slice(0, -"/ocr/SKILL.md".length);
+      const dest = join(targetDir, relPath);
+      ensureDir(dirname(dest));
+      writeFileSync(dest, generateSkillPointer(source, skillsDir));
+      result.written.push(relPath);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "unknown error";
+      result.warnings.push(`Could not write the OCR skill pointer ${relPath}: ${msg}`);
+    }
+  }
+  return result;
 }
 
 // ── Built-in reviewer metadata for static generation ──
@@ -512,23 +548,7 @@ export function installForTool(
       tool,
       success: false,
       error: `Failed to install OCR commands to ${tool.commands?.dir ?? ".ocr/commands"}`,
-      warnings: warnings.length > 0 ? warnings : undefined,
     };
-  }
-
-  if (tool.skillsDir) {
-    const pointer = installSkillPointer(tool.skillsDir, ocrSkillsSource, targetDir);
-    if (pointer.status === "failed") {
-      return {
-        tool,
-        success: false,
-        error: pointer.error,
-        warnings: warnings.length > 0 ? warnings : undefined,
-      };
-    }
-    if (pointer.status === "skipped") {
-      warnings.push(pointer.warning);
-    }
   }
 
   return {
@@ -568,8 +588,15 @@ export function detectInstalledTools(
 
     // A target without commands (e.g. `agents`) shares its root with rules
     // and subagent definitions, so only the skills directory signals intent.
+    // OCR's own pointer (written for e.g. Codex) is not a signal either.
     if (!tool.commands && tool.skillsDir) {
-      return existsSync(join(targetDir, tool.skillsDir));
+      try {
+        return readdirSync(join(targetDir, tool.skillsDir)).some(
+          (entry) => entry !== "ocr",
+        );
+      } catch {
+        return false;
+      }
     }
 
     return existsSync(configPath);
@@ -635,12 +662,6 @@ export function resolveToolsToUpdate(
   );
 }
 
-/** Distinct pointer paths the given tools install, in registry order. */
-export function plannedSkillPointers(tools: AIToolConfig[]): string[] {
-  const dirs = tools.flatMap((t) => (t.skillsDir ? [t.skillsDir] : []));
-  return [...new Set(dirs)].map(skillPointerPath);
-}
-
 /**
  * OCR-managed pointer skills in skills directories that no selected tool uses
  * (e.g. Claude Code was deselected). Reported, never deleted, as with stale
@@ -657,4 +678,12 @@ export function findStaleSkillPointers(
   return plannedSkillPointers(tools)
     .filter((relPath) => !selected.has(relPath))
     .filter((relPath) => isManagedSkillPointer(join(targetDir, relPath)));
+}
+
+/** User-facing lines for stale pointers, so init and update share one copy. */
+export function formatStalePointerWarnings(paths: string[]): string[] {
+  return paths.map(
+    (path) =>
+      `${path} is an OCR skill pointer that no selected tool uses — delete it if unwanted`,
+  );
 }

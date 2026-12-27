@@ -8,7 +8,10 @@ import {
   installForTool,
   resolveToolsToUpdate,
   plannedSkillPointers,
+  isForeignSkillPointer,
+  installSkillPointers,
   findStaleSkillPointers,
+  formatStalePointerWarnings,
   type InstallResult,
 } from "../lib/installer.js";
 import {
@@ -89,7 +92,18 @@ export const updateCommand = new Command("update")
         );
         console.log(chalk.dim("    • .ocr/skills/assets/reviewer-template.md"));
         for (const path of plannedSkillPointers(toolsToUpdate)) {
-          console.log(chalk.dim(`    • ${path} (skill pointer)`));
+          const note = isForeignSkillPointer(targetDir, path)
+            ? "not written by OCR — will be left untouched"
+            : "skill pointer";
+          console.log(chalk.dim(`    • ${path} (${note})`));
+        }
+        const staleDry = findStaleSkillPointers(
+          targetDir,
+          AI_TOOLS,
+          toolsToUpdate.map((t) => t.id),
+        );
+        for (const warning of formatStalePointerWarnings(staleDry)) {
+          console.log(chalk.dim(`    • ${warning}`));
         }
         console.log(chalk.dim("  Preserved (not modified):"));
         console.log(chalk.dim("    • .ocr/config.yaml"));
@@ -144,8 +158,19 @@ export const updateCommand = new Command("update")
         }
 
         // Display warnings from preservation failures
-        // Tools sharing a skills dir report the same pointer warning once.
-        const allWarnings = [...new Set(results.flatMap((r) => r.warnings ?? []))];
+        // One pointer per skills directory; a problem with it is a warning.
+        const pointers = installSkillPointers(
+          targetDir,
+          results.filter((r) => r.success).map((r) => r.tool),
+        );
+        for (const path of pointers.written) {
+          console.log(`    ${chalk.green("✓")} ${path}`);
+        }
+
+        const allWarnings = [
+          ...results.flatMap((r) => r.warnings ?? []),
+          ...pointers.warnings,
+        ];
         if (allWarnings.length > 0) {
           console.log();
           console.error(chalk.yellow("  ⚠ Warnings:"));
@@ -159,12 +184,8 @@ export const updateCommand = new Command("update")
           AI_TOOLS,
           toolsToUpdate.map((t) => t.id),
         );
-        for (const path of stalePointers) {
-          console.log(
-            chalk.yellow(
-              `  ⚠ ${path} is an OCR skill pointer that no selected tool uses — delete it if unwanted`,
-            ),
-          );
+        for (const warning of formatStalePointerWarnings(stalePointers)) {
+          console.log(chalk.yellow(`  ⚠ ${warning}`));
         }
 
         console.log();

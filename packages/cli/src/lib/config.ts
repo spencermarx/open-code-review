@@ -65,6 +65,12 @@ export type AIToolConfig = {
   /**
    * Where the tool reads slash commands. Omitted ⇒ OCR writes no command
    * reference files for it (the full commands still go to `.ocr/commands/`).
+   *
+   * Omitting it also marks the entry as a target with a shared root (today
+   * only `agents`, whose `.agents/` also holds rules and subagents): it is
+   * pre-selected by other content in its `skillsDir` rather than by
+   * `configDir`, and a legacy `ocr update` adopts it only through a pointer
+   * OCR already owns. See `detectInstalledTools` / `resolveToolsToUpdate`.
    */
   commands?: CommandsConfig;
   /**
@@ -210,8 +216,8 @@ export const AI_TOOLS: AIToolConfig[] = [
 ];
 
 /**
- * First body line of every OCR-generated skill pointer. It marks the file as
- * OCR-managed: a `SKILL.md` without it belongs to someone else and is never
+ * A line in the body of every OCR-generated skill pointer, matched as a whole
+ * line. It marks the file as OCR-managed: a `SKILL.md` without it belongs to someone else and is never
  * overwritten or treated as an OCR install.
  */
 export const SKILL_POINTER_MARKER = "This skill is managed by Open Code Review.";

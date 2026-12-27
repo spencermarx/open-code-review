@@ -13,6 +13,8 @@ import {
   installForTool,
   detectInstalledTools,
   findStaleSkillPointers,
+  formatStalePointerWarnings,
+  installSkillPointers,
   type InstallResult,
 } from "../lib/installer.js";
 import {
@@ -138,8 +140,20 @@ export const initCommand = new Command("init")
     }
 
     // Display warnings from preservation failures (relevant for re-init scenarios)
-    // Tools sharing a skills dir report the same pointer warning once.
-    const allWarnings = [...new Set(results.flatMap((r) => r.warnings ?? []))];
+    // One pointer per skills directory, after the per-tool installs. A pointer
+    // problem is a warning; it never fails a tool.
+    const pointers = installSkillPointers(
+      targetDir,
+      successful.map((r) => r.tool),
+    );
+    for (const path of pointers.written) {
+      console.log(`  ${chalk.green("✓")} ${path}`);
+    }
+
+    const allWarnings = [
+      ...results.flatMap((r) => r.warnings ?? []),
+      ...pointers.warnings,
+    ];
     if (allWarnings.length > 0) {
       console.log();
       console.error(chalk.yellow("⚠ Warnings:"));
@@ -151,14 +165,10 @@ export const initCommand = new Command("init")
     const stalePointers = findStaleSkillPointers(
       targetDir,
       AI_TOOLS,
-      successful.map((r) => r.tool.id),
+      selectedTools.map((t) => t.id),
     );
-    for (const path of stalePointers) {
-      console.log(
-        chalk.yellow(
-          `  ⚠ ${path} is an OCR skill pointer that no selected tool uses — delete it if unwanted`,
-        ),
-      );
+    for (const warning of formatStalePointerWarnings(stalePointers)) {
+      console.log(chalk.yellow(`  ⚠ ${warning}`));
     }
 
     if (options.inject && successful.length > 0) {

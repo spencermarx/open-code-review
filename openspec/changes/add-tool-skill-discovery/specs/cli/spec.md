@@ -2,7 +2,7 @@
 
 ### Requirement: Tool Skill Discovery
 
-The CLI SHALL install a thin OCR skill pointer into the skills directory of each selected tool that declares one. The pointer SHALL be written to `<skillsDir>/ocr/SKILL.md`, SHALL carry the packaged `SKILL.md` frontmatter verbatim and the marker line `This skill is managed by Open Code Review.`, and its body SHALL defer to `.ocr/skills/SKILL.md` at the repository root. The full skill SHALL remain only in `.ocr/skills/`. A `SKILL.md` at a pointer path without the marker SHALL NOT be overwritten.
+The CLI SHALL install a thin OCR skill pointer into the skills directory of each selected tool that declares one. The pointer SHALL be written to `<skillsDir>/ocr/SKILL.md`, SHALL carry the packaged `SKILL.md` frontmatter verbatim and the marker line `This skill is managed by Open Code Review.`, and its body SHALL defer to `.ocr/skills/SKILL.md` in the project root (the directory `ocr init` ran in). The full skill SHALL remain only in `.ocr/skills/`. A `SKILL.md` at a pointer path without the marker SHALL NOT be overwritten.
 
 #### Scenario: Host tool gets its skill pointer
 
@@ -10,7 +10,7 @@ The CLI SHALL install a thin OCR skill pointer into the skills directory of each
 - **WHEN** installation completes
 - **THEN** `.agents/skills/ocr/SKILL.md` exists
 - **AND** its frontmatter is identical to the packaged OCR `SKILL.md` frontmatter
-- **AND** its body carries the marker line and references `.ocr/skills/SKILL.md` at the repository root
+- **AND** its body carries the marker line and references `.ocr/skills/SKILL.md` in the project root (the directory `ocr init` ran in)
 - **AND** Codex command reference files are installed as before
 
 #### Scenario: Skills directory per tool

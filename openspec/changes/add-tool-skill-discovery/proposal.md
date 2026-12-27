@@ -22,7 +22,7 @@ This change supersedes community PR #79 (`add-universal-agents-skills`), which m
   | OpenCode | `.agents/skills` | opencode.ai/docs/skills |
 
   Every other tool declares no `skillsDir` and keeps today's behaviour until its support is confirmed.
-- When a selected tool declares a `skillsDir`, `ocr init` and `ocr update` write a **thin skill pointer** to `<skillsDir>/ocr/SKILL.md`. It carries the packaged `SKILL.md` frontmatter verbatim, an OCR marker line, and a body that says to read and follow `.ocr/skills/SKILL.md` at the repository root. Tools sharing a directory share one file. A `SKILL.md` at that path that OCR did not write is never overwritten.
+- When a selected tool declares a `skillsDir`, `ocr init` and `ocr update` write a **thin skill pointer** to `<skillsDir>/ocr/SKILL.md`. It carries the packaged `SKILL.md` frontmatter verbatim, an OCR marker line, and a body that says to read and follow `.ocr/skills/SKILL.md` in the project root (the directory `ocr init` ran in). Tools sharing a directory share one file. A `SKILL.md` at that path that OCR did not write is never overwritten.
 - Add an install target `agents` ("Other agents (.agents/skills)") for agents OCR does not list. It declares `skillsDir: .agents/skills` and no commands. The id matches OpenSpec's equivalent target.
 - `commandsDir` + `commandStrategy` become one optional `commands: { dir, strategy }` field, so a target without commands is representable. Every existing tool keeps its commands unchanged.
 - `init` pre-selects `agents` only when `.agents/skills/` exists. A legacy `ocr update` (no saved tools) adopts `agents` only through a pointer OCR already owns.
