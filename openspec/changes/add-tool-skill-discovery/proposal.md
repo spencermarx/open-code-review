@@ -19,8 +19,8 @@ This change supersedes community PR #79 (`add-universal-agents-skills`). It keep
   | Codex | `.agents/skills` |
   | Cursor | `.agents/skills`, `.cursor/skills`, `.claude/skills`, `.codex/skills` |
   | Gemini CLI | `.agents/skills`, `.gemini/skills` |
-  | GitHub Copilot | `.github/skills`, `.claude/skills`, `.agents/skills` |
-  | OpenCode | `.opencode/skills`, `.claude/skills`, `.agents/skills` |
+  | GitHub Copilot | `.agents/skills`, `.github/skills`, `.claude/skills` |
+  | OpenCode | `.agents/skills`, `.opencode/skills`, `.claude/skills` |
   | `agents` | `.agents/skills` |
 
   Every other tool declares none until its support is confirmed.

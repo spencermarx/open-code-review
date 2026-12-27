@@ -29,8 +29,8 @@ Each tool SHALL declare every project skills directory its vendor documents it s
 - **AND** Codex and `agents` declare `.agents/skills`
 - **AND** Cursor declares `.agents/skills`, `.cursor/skills`, `.claude/skills` and `.codex/skills`
 - **AND** Gemini CLI declares `.agents/skills` and `.gemini/skills`
-- **AND** GitHub Copilot declares `.github/skills`, `.claude/skills` and `.agents/skills`
-- **AND** OpenCode declares `.opencode/skills`, `.claude/skills` and `.agents/skills`
+- **AND** GitHub Copilot declares `.agents/skills`, `.github/skills` and `.claude/skills`
+- **AND** OpenCode declares `.agents/skills`, `.opencode/skills` and `.claude/skills`
 - **AND** every other tool declares no skills directory
 
 #### Scenario: Host tool gets its skill pointer
