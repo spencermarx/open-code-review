@@ -49,8 +49,10 @@ function packagedFrontmatter(): string {
     createRequire(import.meta.url).resolve("@open-code-review/agents/package.json"),
   );
   const source = readFileSync(join(agentsDir, "skills", "ocr", "SKILL.md"), "utf-8");
-  const end = source.indexOf("\n---", 4);
-  return source.slice(0, end + "\n---\n".length);
+  // Windows checkouts may carry CRLF, which the pointer keeps.
+  const match = source.match(/^---\r?\n[\s\S]*?\r?\n---\r?\n/);
+  if (!match) throw new Error("packaged SKILL.md has no frontmatter");
+  return match[0];
 }
 
 function createTempDir(): string {
@@ -326,7 +328,7 @@ describe("skill pointers", () => {
     const content = readFileSync(pointer(".agents/skills"), "utf-8");
     expect(content.startsWith(packagedFrontmatter())).toBe(true);
     expect(content).toContain("name: ocr");
-    expect(content.split("\n")).toContain(SKILL_POINTER_MARKER);
+    expect(content.split(/\r?\n/)).toContain(SKILL_POINTER_MARKER);
     expect(content).toContain("`.ocr/skills/SKILL.md` in the project root");
     expect(content).toContain("`../../../.ocr/skills/SKILL.md` from this file's directory");
   });
