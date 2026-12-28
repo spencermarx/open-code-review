@@ -74,9 +74,10 @@ const capabilitiesSubcommand = new Command("capabilities")
 
 function printRows(rows: HostCapabilityRow[]): void {
   const yn = (v: boolean) => (v ? chalk.green("yes") : chalk.dim("no"));
+  const width = Math.max(20, ...rows.map((row) => row.name.length));
   for (const row of rows) {
     console.log(
-      `${chalk.bold(row.name.padEnd(20))} ` +
+      `${chalk.bold(row.name.padEnd(width))} ` +
         `subagentSpawn=${yn(row.subagentSpawn)}  ` +
         `perTaskModel=${yn(row.perTaskModel)}  ` +
         `→ ${chalk.cyan(row.phase4)}`,

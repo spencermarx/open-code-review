@@ -2,6 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import chalk from "chalk";
 import type { AIToolId } from "./config";
+import type { HarnessDeliveries } from "./install-plan";
 
 /**
  * CLI configuration stored in .ocr/cli-config.json
@@ -10,6 +11,13 @@ import type { AIToolId } from "./config";
 export type CLIConfig = {
   /** Tools the user has chosen to configure OCR for */
   configuredTools: AIToolId[];
+  /**
+   * The team's delivery per harness that has an OCR package, e.g.
+   * `{ "claude": { "delivery": "package" } }` to get OCR in Claude Code from
+   * the OCR plugin instead of project files. Committed with `.ocr/`, so the
+   * whole team shares one setup; chosen in `ocr init`, never detected.
+   */
+  harnesses?: HarnessDeliveries;
   /** Version of the CLI that created this config */
   cliVersion?: string;
   /** Timestamp of last update */
@@ -81,6 +89,24 @@ export function setConfiguredToolIds(
   return saveCliConfig(targetDir, {
     ...existing,
     configuredTools: toolIds,
+  });
+}
+
+/** The saved delivery per harness, or none. */
+export function getHarnessDeliveries(targetDir: string): HarnessDeliveries {
+  return loadCliConfig(targetDir)?.harnesses ?? {};
+}
+
+/** Save the delivery of each given harness, keeping the others' entries. */
+export function setHarnessDeliveries(
+  targetDir: string,
+  deliveries: HarnessDeliveries,
+): boolean {
+  const existing = loadCliConfig(targetDir) ?? { configuredTools: [] };
+  if (Object.keys(deliveries).length === 0) return true;
+  return saveCliConfig(targetDir, {
+    ...existing,
+    harnesses: { ...existing.harnesses, ...deliveries },
   });
 }
 

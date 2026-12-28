@@ -576,6 +576,7 @@ ocr update
 | `.ocr/skills/SKILL.md` | Yes | Tech Lead orchestration |
 | `.ocr/skills/references/` | Yes | Workflow, discourse rules |
 | Tool commands (`.windsurf/`, `.claude/`, etc.) | Yes | Slash command definitions |
+| Skill pointers (`<skills dir>/ocr/SKILL.md`) | Yes | Rewritten only when changed; a `SKILL.md` OCR did not write is left alone; unused ones are reported, and removed by `--prune` |
 | `AGENTS.md` / `CLAUDE.md` | Yes | OCR managed blocks only |
 | `.ocr/config.yaml` | **No** | Your customizations preserved |
 | `.ocr/skills/references/reviewers/` | **No** | All reviewer personas preserved |
@@ -594,22 +595,29 @@ ocr update --inject      # AGENTS.md/CLAUDE.md only
 
 `ocr init` detects and configures all of these automatically:
 
-| Tool | Config Directory |
-|------|------------------|
-| Amazon Q Developer | `.aws/amazonq/` |
-| Augment (Auggie) | `.augment/` |
-| Claude Code | `.claude/` |
-| Cline | `.cline/` |
-| Codex | `.codex/` |
-| Continue | `.continue/` |
-| Cursor | `.cursor/` |
-| Gemini CLI | `.gemini/` |
-| GitHub Copilot | `.github/` |
-| Kilo Code | `.kilocode/` |
-| OpenCode | `.opencode/` |
-| Qoder | `.qoder/` |
-| RooCode | `.roo/` |
-| Windsurf | `.windsurf/` |
+| Tool | Config Directory | Skills directories it reads |
+|------|------------------|-----------------------------|
+| Amazon Q Developer | `.aws/amazonq/` | — |
+| Augment (Auggie) | `.augment/` | — |
+| Claude Code | `.claude/` | `.claude/skills/` |
+| Cline | `.cline/` | — |
+| Codex | `.codex/` | `.agents/skills/` |
+| Continue | `.continue/` | — |
+| Cursor | `.cursor/` | `.agents/skills/`, `.cursor/skills/`, `.claude/skills/`, `.codex/skills/` |
+| Gemini CLI | `.gemini/` | `.agents/skills/`, `.gemini/skills/` |
+| GitHub Copilot | `.github/` | `.agents/skills/`, `.github/skills/`, `.claude/skills/` |
+| Kilo Code | `.kilocode/` | — |
+| OpenCode | `.opencode/` | `.agents/skills/`, `.opencode/skills/`, `.claude/skills/` |
+| Qoder | `.qoder/` | — |
+| RooCode | `.roo/` | — |
+| Windsurf | `.windsurf/` | — |
+| Other agents (`--tools agents`) | `.agents/` | `.agents/skills/` |
+
+OCR writes a small `ocr/SKILL.md` pointer to `.ocr/skills/SKILL.md` into the **fewest** of these directories that reach every tool you selected, so the agent can load OCR without a slash command. Among equally small sets it picks one where no tool sees the skill twice: Claude Code + Cursor get only `.claude/skills/`, Codex + Cursor only `.agents/skills/`, Claude Code + Gemini CLI + Cursor get `.claude/skills/` and `.gemini/skills/`. Claude Code + Codex need one in each. `agents` is for agents not listed here that read `.agents/skills/`; it installs no slash commands.
+
+**Claude Code: plugin or project files.** Claude Code can get OCR's skill and `/ocr:*` commands from the OCR Claude Code plugin (`ocr@aclarify`) instead of files in `.claude/`. This is a team choice: `ocr init` asks (pre-selecting the plugin if it is installed on your machine) and saves the answer in `.ocr/cli-config.json` as `"harnesses": { "claude": { "delivery": "package" } }`, which you commit. `--packages claude` (or `--packages none` for project files) answers that question without a prompt; add `--tools` to skip tool selection too. With the plugin, OCR writes no `.claude/skills` or `.claude/commands` files and adds `enabledPlugins` and the `aclarify` marketplace to `.claude/settings.json` (only keys that are missing). `ocr update` follows the saved choice. A teammate whose machine does not have the plugin gets a warning with the install commands (`claude plugin marketplace add spencermarx/open-code-review && claude plugin install ocr@aclarify --scope project`), or the setting that turns it off; the warning never changes the exit code. Switching back with `--packages none` leaves the registration in `.claude/settings.json` and warns, so remove it there if unwanted.
+
+`ocr init` and `ocr update` rewrite only files whose content changed and never overwrite a file OCR did not write. It reports OCR pointers that no selected tool needs any more; `ocr update --prune` removes them. `--commands`, `--skills` and `--inject` limit the update to commands, skills (with their pointers) or instruction files.
 
 ---
 
