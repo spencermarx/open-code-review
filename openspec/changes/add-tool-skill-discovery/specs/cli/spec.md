@@ -126,6 +126,26 @@ A tool MAY declare a package that gives OCR surfaces inside that harness (Claude
 - **WHEN** user runs `ocr update`
 - **THEN** no Claude Code skill pointer or command reference is written
 - **AND** the CLI prints a warning that names the plugin and the command that installs it
+- **AND** the warning does not change the exit code
+
+#### Scenario: Plugin installed but turned off
+
+- **GIVEN** the saved delivery for `claude` is `package` and `.claude/settings.local.json` sets `"ocr@aclarify": false`
+- **WHEN** user runs `ocr update`
+- **THEN** the CLI prints a warning naming that setting, not the install command
+
+#### Scenario: Team switches back to project files
+
+- **GIVEN** the saved delivery for `claude` was `package` and `.claude/settings.json` holds OCR's registration
+- **WHEN** user runs `ocr init --tools claude --packages none`
+- **THEN** the Claude Code skill pointer and command references are written
+- **AND** the registration is not removed, and the CLI prints a warning that names `.claude/settings.json`
+
+#### Scenario: Registration follows either surface flag
+
+- **GIVEN** the saved delivery for `claude` is `package`
+- **WHEN** user runs `ocr update --commands` or `ocr update --skills`
+- **THEN** the registration in `.claude/settings.json` is refreshed
 
 #### Scenario: Saved choice wins over detection
 
@@ -150,7 +170,8 @@ A tool MAY declare a package that gives OCR surfaces inside that harness (Claude
 
 - **GIVEN** an install with `claude` that has `.claude/skills/ocr/SKILL.md` and `.claude/commands/ocr/`
 - **WHEN** the saved delivery becomes `package` and user runs `ocr update`
-- **THEN** the CLI reports the pointer as stale and the command directory as provided by the plugin
+- **THEN** `.claude/settings.json` gains the registration
+- **AND** the CLI reports the pointer as stale and the command directory as provided by the plugin
 
 #### Scenario: Settings file OCR cannot read
 
