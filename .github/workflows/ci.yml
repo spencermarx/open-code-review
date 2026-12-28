@@ -104,7 +104,7 @@ jobs:
           set -uo pipefail
           pnpm nx run-many -t build --projects=platform,cli,dashboard
           rc=0
-          for dir in packages/shared/platform packages/cli packages/dashboard; do
+          for dir in packages/shared/platform packages/agents packages/cli packages/dashboard; do
             echo "===== vitest: $dir ====="
             (cd "$dir" && pnpm exec vitest run --reporter=verbose) || rc=1
           done

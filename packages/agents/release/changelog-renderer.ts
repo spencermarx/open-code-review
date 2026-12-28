@@ -3,20 +3,27 @@ import DefaultChangelogRenderer, {
 } from 'nx/release/changelog-renderer';
 
 /**
- * Co-author identities that are tools, not people. Older commits carry a
- * `Co-Authored-By: claude-flow <ruv@ruv.net>` trailer added by an agent
- * orchestration tool; Nx's default renderer credits every co-author in the
- * "Thank You" section, so it listed that tool as a contributor in every
- * release. Matched on email, which is the stable part of the trailer.
+ * Co-author identities that are tools, not people. Nx's default renderer
+ * credits every `Co-Authored-By` trailer in the "Thank You" section, so a tool
+ * that signs commits would be listed as a contributor in every release:
+ *
+ * - `claude-flow <ruv@ruv.net>`: an agent orchestration tool on older commits.
+ * - `Claude <noreply@anthropic.com>`: AI coding assistants. The name carries
+ *   the model ("Claude Opus 5.5", ...) and changes; the email does not.
+ *
+ * Matched on email, which is the stable part of the trailer, ignoring case.
  */
-export const NON_PERSON_AUTHOR_EMAILS: ReadonlySet<string> = new Set([
-  'ruv@ruv.net',
-]);
+export const NON_PERSON_AUTHOR_EMAILS: ReadonlySet<string> = new Set(
+  ['ruv@ruv.net', 'noreply@anthropic.com'].map((email) => email.toLowerCase()),
+);
 
 /**
  * The default Nx changelog renderer, minus non-person co-authors in the
- * "Thank You" section. Wired in `nx.json` under
- * `release.changelog.{workspaceChangelog,projectChangelogs}.renderer`.
+ * "Thank You" section. It renders the workspace changelog (and so the GitHub
+ * release) as well as every project changelog, not just this package's: it
+ * is wired in `nx.json` under
+ * `release.changelog.{workspaceChangelog,projectChangelogs}.renderer`, and
+ * lives here beside `version-actions.ts`, the other release hook.
  */
 export default class OcrChangelogRenderer extends DefaultChangelogRenderer {
   protected override filterChanges(

@@ -1,8 +1,16 @@
 import { describe, it, expect } from 'vitest';
 import type { ChangelogChange } from 'nx/release/changelog-renderer';
-import OcrChangelogRenderer from './changelog-renderer';
+import OcrChangelogRenderer, {
+  NON_PERSON_AUTHOR_EMAILS,
+} from './changelog-renderer';
 
-function change(authors: { name: string; email: string }[]): ChangelogChange {
+const SPENCER = { name: 'Spencer Marx', email: 'spencer@example.com' };
+const TOOL = { name: 'some-tool', email: 'ruv@ruv.net' };
+
+function change(
+  authors: { name: string; email: string }[],
+  overrides: Partial<ChangelogChange> = {},
+): ChangelogChange {
   return {
     type: 'feat',
     scope: 'cli',
@@ -14,14 +22,18 @@ function change(authors: { name: string; email: string }[]): ChangelogChange {
     shortHash: 'abc1234',
     revertedHashes: [],
     affectedProjects: '*',
+    ...overrides,
   } as ChangelogChange;
 }
 
-async function render(changes: ChangelogChange[]): Promise<string> {
+async function render(
+  changes: ChangelogChange[],
+  project: string | null = null,
+): Promise<string> {
   const renderer = new OcrChangelogRenderer({
     changes,
     changelogEntryVersion: '9.9.9',
-    project: null,
+    project,
     entryWhenNoChanges: false,
     isVersionPlans: false,
     changelogRenderOptions: {
@@ -41,33 +53,38 @@ async function render(changes: ChangelogChange[]): Promise<string> {
 }
 
 describe('OcrChangelogRenderer', () => {
-  it('leaves the claude-flow tool out of the Thank You section', async () => {
+  it.each([...NON_PERSON_AUTHOR_EMAILS])(
+    'leaves the tool with email %s out of the Thank You section',
+    async (email) => {
+      const out = await render([
+        change([SPENCER, { name: 'some-tool', email }]),
+      ]);
+
+      expect(out).toContain('### ❤️ Thank You');
+      expect(out).toContain('- Spencer Marx');
+      expect(out).not.toContain('some-tool');
+    },
+  );
+
+  it('drops Claude co-authors whatever model name they carry', async () => {
     const out = await render([
-      change([
-        { name: 'Spencer Marx', email: 'spencer@example.com' },
-        { name: 'claude-flow', email: 'ruv@ruv.net' },
-      ]),
+      change([SPENCER, { name: 'Claude Opus 5.5', email: 'noreply@anthropic.com' }]),
     ]);
 
-    expect(out).toContain('### ❤️ Thank You');
-    expect(out).toContain('- Spencer Marx');
-    expect(out).not.toContain('claude-flow');
+    expect(out).not.toContain('Claude');
   });
 
   it('matches the tool by email regardless of case', async () => {
     const out = await render([
-      change([
-        { name: 'Spencer Marx', email: 'spencer@example.com' },
-        { name: 'claude-flow', email: 'RUV@ruv.net' },
-      ]),
+      change([SPENCER, { name: 'some-tool', email: 'RUV@ruv.net' }]),
     ]);
 
-    expect(out).not.toContain('claude-flow');
+    expect(out).not.toContain('some-tool');
   });
 
   it('keeps every real contributor', async () => {
     const out = await render([
-      change([{ name: 'Spencer Marx', email: 'spencer@example.com' }]),
+      change([SPENCER]),
       change([{ name: 'i-falomkin', email: 'i-falomkin@example.com' }]),
     ]);
 
@@ -75,12 +92,32 @@ describe('OcrChangelogRenderer', () => {
     expect(out).toContain('- i-falomkin');
   });
 
-  it('still renders the change itself when its only co-author is dropped', async () => {
-    const out = await render([
-      change([{ name: 'claude-flow', email: 'ruv@ruv.net' }]),
-    ]);
+  it('still renders the change when all of its authors are filtered out', async () => {
+    const out = await render([change([TOOL])]);
 
     expect(out).toContain('a change');
     expect(out).not.toContain('Thank You');
+  });
+
+  it('keeps the per-project filter in a project changelog', async () => {
+    const out = await render(
+      [
+        change([SPENCER, TOOL], {
+          description: 'agents change',
+          affectedProjects: ['agents'],
+        }),
+        change([{ name: 'Other Person', email: 'other@example.com' }], {
+          description: 'cli-only change',
+          affectedProjects: ['cli'],
+        }),
+      ],
+      'agents',
+    );
+
+    expect(out).toContain('agents change');
+    expect(out).not.toContain('cli-only change');
+    expect(out).not.toContain('Other Person');
+    expect(out).toContain('- Spencer Marx');
+    expect(out).not.toContain('some-tool');
   });
 });

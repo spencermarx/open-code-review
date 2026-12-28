@@ -61,14 +61,14 @@ jobs:
       - name: Unit tests (direct vitest, no nx)
         if: ${{ inputs.targets == 'unit-direct' }}
         shell: bash
-        # Continue past each failure so one run surfaces ALL three packages'
+        # Continue past each failure so one run surfaces ALL the packages'
         # failing assertions. Builds run first via nx (the dashboard suite
         # imports built deps); only the vitest invocations bypass nx.
         run: |
           set -uo pipefail
           pnpm nx run-many -t build --projects=platform,cli,dashboard
           rc=0
-          for dir in packages/shared/platform packages/cli packages/dashboard; do
+          for dir in packages/shared/platform packages/agents packages/cli packages/dashboard; do
             echo "===== vitest: $dir ====="
             (cd "$dir" && pnpm exec vitest run --reporter=verbose) || rc=1
           done
