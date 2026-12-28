@@ -21,14 +21,16 @@
 # gate's own sticky comment and label changes can't cause a loop.
 #
 # EVENT POLICY: GitHub blocks `pull_request_target` by default in public repos
-# (since 2026-12-02). The repo Actions policy "ocr-review-gate: allow
-# pull_request_target" (Settings > Actions > Policies) allows it for this file
-# only. Its `allowed_events` is an allowlist that must match the `on:` keys
-# below: a trigger added here without adding it there fails at startup with
-# no jobs. Removing the policy brings the default block back.
+# (since 2026-12-02). The repo Actions policy
+# "ocr-review-gate: allow pull_request_target"
+# (Settings > Actions > Policies) allows it for this file only. Its
+# `allowed_events` is an allowlist that must match the `on:` keys below: a
+# trigger added here without adding it there fails at startup with no jobs.
+# Removing the policy brings the default block back.
 
 name: OCR review gate
 
+# Keep these keys in sync with the event policy's `allowed_events` (see header).
 on:
   pull_request_target:
     types: [opened, reopened, synchronize, ready_for_review, labeled, unlabeled]
