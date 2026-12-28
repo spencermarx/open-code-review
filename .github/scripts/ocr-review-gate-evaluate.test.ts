@@ -354,6 +354,8 @@ describe('workflow and repo contracts', () => {
     assert.match(reminders, new RegExp(`exempt-pr-labels: .*${LABELS.exempt}`))
   })
 
+  // Changing these events also means changing the repo Actions event policy's
+  // `allowed_events` (see the workflow header), or the gate fails at startup.
   it('runs on the events the bot comment and CONTRIBUTING promise, and no others', () => {
     const workflow = read('.github/workflows/ocr-review-gate.yml')
     const on = workflow.slice(workflow.indexOf('\non:\n'), workflow.indexOf('\npermissions:'))
