@@ -14,32 +14,58 @@ import {
   type AIToolConfig,
   type AIToolId,
   type CommandStrategy,
+  type PackageSurface,
+  type SettingsRegistration,
 } from "./config.js";
 
-/** Per-tool surface switches saved in `.ocr/cli-config.json` (`toolOverrides`). */
-export type SurfaceToggles = { commands?: boolean; skills?: boolean };
-export type ToolOverrides = Partial<Record<AIToolId, SurfaceToggles>>;
+/**
+ * How a harness gets OCR's surfaces: `project` (OCR writes files into the
+ * project) or `package` (the harness's own OCR package provides them). The
+ * team's choice, saved in `.ocr/cli-config.json` under `harnesses`.
+ */
+export type Delivery = "project" | "package";
+export type HarnessDeliveries = Partial<Record<AIToolId, { delivery: Delivery }>>;
 
-/** Is `surface` turned on for `tool` (on unless an override sets it false)? */
-export function surfaceEnabled(
-  overrides: ToolOverrides,
-  tool: AIToolConfig,
-  surface: keyof SurfaceToggles,
-): boolean {
-  return overrides[tool.id]?.[surface] !== false;
+/** Does `tool` get OCR from its package under the saved `deliveries`? */
+export function usesPackage(deliveries: HarnessDeliveries, tool: AIToolConfig): boolean {
+  return tool.package !== undefined && deliveries[tool.id]?.delivery === "package";
 }
 
-/** The kinds of pointer OCR writes into a tool's directories. */
-export type Surface = "command-reference" | "skill-pointer";
+/** Does OCR write `surface` for `tool` (no chosen package provides it)? */
+export function surfaceEnabled(
+  deliveries: HarnessDeliveries,
+  tool: AIToolConfig,
+  surface: PackageSurface,
+): boolean {
+  return !(usesPackage(deliveries, tool) && tool.package?.provides.includes(surface));
+}
+
+/** The kinds of file OCR projects into a tool's directories. */
+export type FileSurface = "command-reference" | "skill-pointer";
+export type Surface = FileSurface | "package-registration";
 
 /** One file the plan writes, relative to the project root (POSIX separators). */
-export type Artifact = {
+export type FileArtifact = {
   path: string;
-  surface: Surface;
+  surface: FileSurface;
   content: string;
   /** Tools that read this file; several tools can share one artifact. */
   providedFor: AIToolId[];
 };
+
+/**
+ * Keys merged into a harness's JSON project settings to register its package.
+ * The result depends on the file's current content, so it is rendered at
+ * apply time by `mergeSettings`, which stays pure.
+ */
+export type RegistrationArtifact = {
+  path: string;
+  surface: "package-registration";
+  add: SettingsRegistration["add"];
+  providedFor: AIToolId[];
+};
+
+export type Artifact = FileArtifact | RegistrationArtifact;
 
 /** A command in `.ocr/commands/`, by its normalized file name (no `ocr-` prefix). */
 export type CanonicalCommand = { name: string; description: string };
@@ -89,7 +115,7 @@ export function extractDescription(content: string): string {
 export const COMMAND_REFERENCE_MARKER = "This command is managed by Open Code Review.";
 
 /** The ownership marker each surface writes into its files. */
-export const SURFACE_MARKER: Record<Surface, string> = {
+export const SURFACE_MARKER: Record<FileSurface, string> = {
   "command-reference": COMMAND_REFERENCE_MARKER,
   "skill-pointer": SKILL_POINTER_MARKER,
 };
@@ -187,10 +213,10 @@ export function generateSkillPointer(
 export function planCommandReferences(
   tools: readonly AIToolConfig[],
   commands: readonly CanonicalCommand[],
-  overrides: ToolOverrides = {},
-): Artifact[] {
+  deliveries: HarnessDeliveries = {},
+): FileArtifact[] {
   return tools.flatMap((tool) => {
-    if (!tool.commands || !surfaceEnabled(overrides, tool, "commands")) return [];
+    if (!tool.commands || !surfaceEnabled(deliveries, tool, "commands")) return [];
     const { dir, strategy } = tool.commands;
     return commands.map((command) => ({
       path: posix.join(dir, COMMAND_NAMING[strategy].file(command.name)),
@@ -240,10 +266,10 @@ function* combinations<T>(items: readonly T[], k: number, start = 0): Generator<
  */
 export function plannedSkillsDirs(
   tools: readonly AIToolConfig[],
-  overrides: ToolOverrides = {},
+  deliveries: HarnessDeliveries = {},
 ): string[] {
   const wanting = tools.filter(
-    (t) => (t.skillsDirs?.length ?? 0) > 0 && surfaceEnabled(overrides, t, "skills"),
+    (t) => (t.skillsDirs?.length ?? 0) > 0 && surfaceEnabled(deliveries, t, "skills"),
   );
   const seen = allSkillsDirs(wanting);
   const candidates = [...seen].sort(
@@ -271,14 +297,14 @@ export function plannedSkillsDirs(
 export function planSkillPointers(
   tools: readonly AIToolConfig[],
   skill: string,
-  overrides: ToolOverrides = {},
-): Artifact[] {
-  return plannedSkillsDirs(tools, overrides).map((dir) => ({
+  deliveries: HarnessDeliveries = {},
+): FileArtifact[] {
+  return plannedSkillsDirs(tools, deliveries).map((dir) => ({
     path: skillPointerPath(dir),
     surface: "skill-pointer" as const,
     content: generateSkillPointer(skill, dir),
     providedFor: readersOf(tools, dir)
-      .filter((t) => surfaceEnabled(overrides, t, "skills"))
+      .filter((t) => surfaceEnabled(deliveries, t, "skills"))
       .map((t) => t.id),
   }));
 }
@@ -287,10 +313,74 @@ export function planSkillPointers(
 export function planToolArtifacts(
   tools: readonly AIToolConfig[],
   sources: CanonicalSources,
-  overrides: ToolOverrides = {},
+  deliveries: HarnessDeliveries = {},
 ): Artifact[] {
   return [
-    ...planCommandReferences(tools, sources.commands, overrides),
-    ...planSkillPointers(tools, sources.skill, overrides),
+    ...planCommandReferences(tools, sources.commands, deliveries),
+    ...planSkillPointers(tools, sources.skill, deliveries),
+    ...planRegistrations(tools, deliveries),
   ];
+}
+
+/** One registration per tool whose team chose its package. */
+export function planRegistrations(
+  tools: readonly AIToolConfig[],
+  deliveries: HarnessDeliveries = {},
+): RegistrationArtifact[] {
+  return tools.flatMap((tool) =>
+    tool.package && usesPackage(deliveries, tool)
+      ? [
+          {
+            path: tool.package.registration.path,
+            surface: "package-registration" as const,
+            add: tool.package.registration.add,
+            providedFor: [tool.id],
+          },
+        ]
+      : [],
+  );
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * The settings file with the registration's missing keys added, or
+ * undefined when `existing` is not a JSON object OCR can safely edit (left to
+ * its owner). Values already set, including `false`, are never changed. When
+ * nothing is missing the file is returned as is, so it is not rewritten.
+ */
+export function mergeSettings(
+  existing: string | undefined,
+  add: SettingsRegistration["add"],
+): string | undefined {
+  let settings: Record<string, unknown> = {};
+  if (existing !== undefined && existing.trim() !== "") {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(existing);
+    } catch {
+      return undefined;
+    }
+    if (!isRecord(parsed)) return undefined;
+    settings = parsed;
+  }
+  let changed = false;
+  const merged: Record<string, unknown> = { ...settings };
+  for (const [key, entries] of Object.entries(add)) {
+    const current = merged[key] ?? {};
+    if (!isRecord(current)) return undefined;
+    const next = { ...current };
+    for (const [subKey, value] of Object.entries(entries)) {
+      if (!(subKey in next)) {
+        next[subKey] = value;
+        changed = true;
+      }
+    }
+    merged[key] = next;
+  }
+  if (!changed && existing !== undefined) return existing;
+  const eol = existing?.includes("\r\n") ? "\r\n" : "\n";
+  return (JSON.stringify(merged, null, 2) + "\n").replace(/\n/g, eol);
 }

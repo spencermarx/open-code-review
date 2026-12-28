@@ -17,7 +17,7 @@ import {
   supersededCommandDirs,
   pruneSkillPointers,
 } from "../lib/installer.js";
-import { effectiveOverrides, pluginNote } from "../lib/claude-plugin.js";
+import { deliveryNotices } from "../lib/harness-delivery.js";
 import {
   injectIntoProjectFiles,
   plannedInstructionFiles,
@@ -28,7 +28,7 @@ import { ensureGitignore } from "../lib/gitignore.js";
 import { requireOcrSetup } from "../lib/guards.js";
 import {
   getConfiguredToolIds,
-  getToolOverrides,
+  getHarnessDeliveries,
   stampCliVersion,
 } from "../lib/cli-config.js";
 import { CLI_VERSION } from "../lib/version.js";
@@ -95,18 +95,18 @@ export const updateCommand = new Command("update")
     // Commands and skills come from one plan, filtered by the surface flags:
     // --commands → .ocr/commands/ + command references,
     // --skills   → .ocr/skills/ + skill pointers.
-    const { overrides, pluginSource } = effectiveOverrides(
-      targetDir,
-      getToolOverrides(targetDir),
-      toolsToUpdate,
-    );
+    // The team's saved delivery decides; this machine's package state only
+    // produces notices.
+    const deliveries = getHarnessDeliveries(targetDir);
     const scope = { commands: updateCommands, skills: updateSkills };
-    if (pluginSource) {
-      for (const line of pluginNote(pluginSource)) {
-        console.log(chalk.dim(`  ${line}`));
-      }
-      console.log();
+    const notices = deliveryNotices(targetDir, toolsToUpdate, deliveries);
+    for (const warning of notices.warnings) {
+      console.log(chalk.yellow(`  ⚠ ${warning}`));
     }
+    for (const note of notices.notes) {
+      console.log(chalk.dim(`  ${note}`));
+    }
+    if (notices.warnings.length + notices.notes.length > 0) console.log();
     if (options.prune && !scope.skills) {
       console.log(
         chalk.yellow("  ⚠ --prune removes skill pointers; it has no effect without the skills surface (add --skills)."),
@@ -115,16 +115,16 @@ export const updateCommand = new Command("update")
     }
     const stale = (reached: readonly string[]) =>
       scope.skills
-        ? findStaleSkillPointers(targetDir, AI_TOOLS, toolsToUpdate, overrides, reached)
+        ? findStaleSkillPointers(targetDir, AI_TOOLS, toolsToUpdate, deliveries, reached)
         : [];
     const superseded = scope.commands
-      ? supersededCommandDirs(targetDir, toolsToUpdate, overrides)
+      ? supersededCommandDirs(targetDir, toolsToUpdate, deliveries)
       : [];
     if (scope.commands || scope.skills) {
       if (options.dryRun) {
         let plan;
         try {
-          plan = planForScope(toolsToUpdate, loadCanonicalSources(), overrides, scope);
+          plan = planForScope(toolsToUpdate, loadCanonicalSources(), deliveries, scope);
         } catch (err) {
           const msg = err instanceof Error ? err.message : "unknown error";
           console.error(chalk.red(`  ✗ Could not read the packaged OCR sources: ${msg}`));
@@ -160,7 +160,7 @@ export const updateCommand = new Command("update")
         console.log();
       } else {
         const spinner = ora("Updating OCR commands and skills...").start();
-        const install = installTools(targetDir, toolsToUpdate, { scope, overrides });
+        const install = installTools(targetDir, toolsToUpdate, { scope, deliveries });
 
         // Refresh managed .gitignore block
         ensureGitignore(join(targetDir, ".ocr"));
@@ -182,6 +182,9 @@ export const updateCommand = new Command("update")
           }
           for (const path of install.pointers.written) {
             console.log(`    ${chalk.green("✓")} ${path}`);
+          }
+          for (const path of install.registered) {
+            console.log(`    ${chalk.green("✓")} ${path} (package registered)`);
           }
         }
 

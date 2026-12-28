@@ -2,6 +2,7 @@ import {
   hostCapabilitiesFor,
   type HostCapabilities,
 } from "@open-code-review/platform";
+import { claudeCodePlugin } from "./claude-plugin.js";
 
 // Re-export so consumers (the skill via `getHostCapabilities`, tests) have one
 // import surface; the canonical capability data lives in the platform kernel.
@@ -58,6 +59,40 @@ export type CommandsConfig = {
   strategy: CommandStrategy;
 };
 
+/** OCR surfaces a harness package can provide in place of project files. */
+export type PackageSurface = "skills" | "commands";
+
+/**
+ * Keys OCR adds to a harness's project settings file (JSON) to register its
+ * package for the team: `{ topKey: { subKey: value } }`. Only missing
+ * sub-keys are added; values already there are never changed.
+ */
+export type SettingsRegistration = {
+  path: string;
+  add: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+};
+
+/**
+ * A harness's own OCR package (e.g. the Claude Code plugin). What differs
+ * between harnesses is data; only the installed check is behaviour, so it is
+ * the one strategy function. A harness gains package delivery by declaring
+ * one of these on its registry entry, without changes to the planner.
+ */
+export type HarnessPackage = {
+  /** The package id in the harness's own terms, e.g. `ocr@aclarify`. */
+  id: string;
+  /** User-facing name, e.g. "the OCR Claude Code plugin". */
+  name: string;
+  /** Surfaces the package provides, so OCR writes no project files for them. */
+  provides: readonly PackageSurface[];
+  /** Registration written to the harness's project settings. */
+  registration: SettingsRegistration;
+  /** Commands that install the package on a developer's machine. */
+  installCommands: readonly string[];
+  /** Best-effort: is the package installed and enabled for `targetDir` on this machine? */
+  isInstalled(targetDir: string, homeDir: string): boolean;
+};
+
 export type AIToolConfig = {
   id: AIToolId;
   name: string;
@@ -88,6 +123,11 @@ export type AIToolConfig = {
    * Amazon Q, …) and needs no extra file.
    */
   instructionFiles?: InstructionFileTarget[];
+  /**
+   * The harness's own OCR package, if one exists. The team chooses per tool
+   * whether it delivers OCR's surfaces (`harnesses` in `.ocr/cli-config.json`).
+   */
+  package?: HarnessPackage;
   /**
    * The spawnable agentic CLI binary for this tool, if any. Joins this
    * install-time entry to the dashboard's runtime adapter registry. Absent for
@@ -123,6 +163,7 @@ export const AI_TOOLS: AIToolConfig[] = [
     commands: { dir: ".claude/commands", strategy: "subdirectory" },
     skillsDirs: [".claude/skills"],
     instructionFiles: [{ path: "CLAUDE.md", format: "markdown" }],
+    package: claudeCodePlugin,
     vendorBinary: "claude",
   },
   {

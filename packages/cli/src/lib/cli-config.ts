@@ -2,7 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import chalk from "chalk";
 import type { AIToolId } from "./config";
-import type { ToolOverrides } from "./install-plan";
+import type { HarnessDeliveries } from "./install-plan";
 
 /**
  * CLI configuration stored in .ocr/cli-config.json
@@ -12,12 +12,12 @@ export type CLIConfig = {
   /** Tools the user has chosen to configure OCR for */
   configuredTools: AIToolId[];
   /**
-   * Explicit per-tool surface switches, set by hand, e.g.
-   * `{ "claude": { "skills": true, "commands": true } }` to install Claude
-   * Code's project skill and commands even though the OCR plugin is enabled.
-   * Detection is never saved here: this file is shared by the team.
+   * The team's delivery per harness that has an OCR package, e.g.
+   * `{ "claude": { "delivery": "package" } }` to get OCR in Claude Code from
+   * the OCR plugin instead of project files. Committed with `.ocr/`, so the
+   * whole team shares one setup; chosen in `ocr init`, never detected.
    */
-  toolOverrides?: ToolOverrides;
+  harnesses?: HarnessDeliveries;
   /** Version of the CLI that created this config */
   cliVersion?: string;
   /** Timestamp of last update */
@@ -92,9 +92,22 @@ export function setConfiguredToolIds(
   });
 }
 
-/** Saved per-tool surface overrides, or none. */
-export function getToolOverrides(targetDir: string): ToolOverrides {
-  return loadCliConfig(targetDir)?.toolOverrides ?? {};
+/** The saved delivery per harness, or none. */
+export function getHarnessDeliveries(targetDir: string): HarnessDeliveries {
+  return loadCliConfig(targetDir)?.harnesses ?? {};
+}
+
+/** Save the delivery of each given harness, keeping the others' entries. */
+export function setHarnessDeliveries(
+  targetDir: string,
+  deliveries: HarnessDeliveries,
+): boolean {
+  const existing = loadCliConfig(targetDir) ?? { configuredTools: [] };
+  if (Object.keys(deliveries).length === 0) return true;
+  return saveCliConfig(targetDir, {
+    ...existing,
+    harnesses: { ...existing.harnesses, ...deliveries },
+  });
 }
 
 // ── Version stamping ──

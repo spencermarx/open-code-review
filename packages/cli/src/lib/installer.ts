@@ -26,8 +26,9 @@ import {
   type Artifact,
   type CanonicalCommand,
   type CanonicalSources,
-  type ToolOverrides,
+  type HarnessDeliveries,
   hasMarkerLine,
+  mergeSettings,
   sameContent,
   surfaceEnabled,
   SURFACE_MARKER,
@@ -120,12 +121,23 @@ function currentContent(path: string): string | undefined {
   }
 }
 
-/** The artifact's path holds a file OCR did not write, so it is left alone. */
+/**
+ * The content the artifact should have given what is on disk, or undefined
+ * when the file there is not OCR's to change: a command reference or pointer
+ * without OCR's marker line, or settings that are not a JSON object.
+ */
+function renderArtifact(artifact: Artifact, existing: string | undefined): string | undefined {
+  if (artifact.surface === "package-registration") {
+    return mergeSettings(existing, artifact.add);
+  }
+  return existing !== undefined && !hasMarkerLine(existing, SURFACE_MARKER[artifact.surface])
+    ? undefined
+    : artifact.content;
+}
+
+/** The artifact's path holds a file OCR may not change, so it is left alone. */
 function isForeign(targetDir: string, artifact: Artifact): boolean {
-  const existing = currentContent(join(targetDir, artifact.path));
-  return (
-    existing !== undefined && !hasMarkerLine(existing, SURFACE_MARKER[artifact.surface])
-  );
+  return renderArtifact(artifact, currentContent(join(targetDir, artifact.path))) === undefined;
 }
 
 /**
@@ -139,19 +151,20 @@ export function applyPlan(
 ): ApplyPlanResult {
   const result: ApplyPlanResult = { written: [], unchanged: [], foreign: [], failed: [] };
   for (const artifact of artifacts) {
-    if (isForeign(targetDir, artifact)) {
+    const dest = join(targetDir, artifact.path);
+    const existing = currentContent(dest);
+    const content = renderArtifact(artifact, existing);
+    if (content === undefined) {
       result.foreign.push(artifact);
       continue;
     }
     try {
-      const dest = join(targetDir, artifact.path);
-      const existing = currentContent(dest);
-      if (existing !== undefined && sameContent(existing, artifact.content)) {
+      if (existing !== undefined && sameContent(existing, content)) {
         result.unchanged.push(artifact);
         continue;
       }
       ensureDir(dirname(dest));
-      writeFileSync(dest, artifact.content);
+      writeFileSync(dest, content);
       result.written.push(artifact);
     } catch (err) {
       const error = err instanceof Error ? err.message : "unknown error";
@@ -203,9 +216,9 @@ export function isManagedSkillPointer(path: string): boolean {
 /** Pointer paths the plan writes for `tools`. */
 export function plannedSkillPointers(
   tools: AIToolConfig[],
-  overrides: ToolOverrides = {},
+  deliveries: HarnessDeliveries = {},
 ): string[] {
-  return plannedSkillsDirs(tools, overrides).map(skillPointerPath);
+  return plannedSkillsDirs(tools, deliveries).map(skillPointerPath);
 }
 
 /** A planned pointer path exists and OCR did not write it, so it is left alone. */
@@ -230,13 +243,19 @@ function pointerOutcome(applied: ApplyPlanResult): SkillPointerInstallResult {
     reached: [...applied.written, ...applied.unchanged].filter(isPointer).map((a) => a.path),
     warnings: [
       ...applied.foreign.map((a) =>
-        isPointer(a)
-          ? `${a.path} exists and was not written by OCR — left untouched. Remove or rename it to install the OCR skill pointer.`
-          : `${a.path} exists and was not written by OCR — left untouched.`,
+        a.surface === "package-registration"
+          ? `${a.path} is not a JSON object OCR can edit — left untouched. Register the package there by hand.`
+          : isPointer(a)
+            ? `${a.path} exists and was not written by OCR — left untouched. Remove or rename it to install the OCR skill pointer.`
+            : `${a.path} exists and was not written by OCR — left untouched.`,
       ),
       ...applied.failed
-        .filter(({ artifact }) => isPointer(artifact))
-        .map(({ artifact, error }) => `Could not write the OCR skill pointer ${artifact.path}: ${error}`),
+        .filter(({ artifact }) => artifact.surface !== "command-reference")
+        .map(({ artifact, error }) =>
+          isPointer(artifact)
+            ? `Could not write the OCR skill pointer ${artifact.path}: ${error}`
+            : `Could not register the package in ${artifact.path}: ${error}`,
+        ),
     ],
   };
 }
@@ -515,7 +534,8 @@ export function installCanonical(
 export type InstallToolsOptions = {
   /** Surfaces to refresh; both by default. `--inject` is handled by the injector. */
   scope?: CanonicalScope;
-  overrides?: ToolOverrides;
+  /** The team's saved delivery per harness. */
+  deliveries?: HarnessDeliveries;
 };
 
 export type InstallToolsResult = {
@@ -523,6 +543,8 @@ export type InstallToolsResult = {
   pointers: SkillPointerInstallResult;
   /** Warnings not tied to one tool (preservation, reviewer metadata). */
   warnings: string[];
+  /** Settings files where a package registration was written this run. */
+  registered: string[];
   /** The tool-directory plan that was applied. */
   plan: Artifact[];
 };
@@ -539,11 +561,12 @@ export function installTools(
   options: InstallToolsOptions = {},
 ): InstallToolsResult {
   const scope = options.scope ?? { skills: true, commands: true };
-  const overrides = options.overrides ?? {};
+  const deliveries = options.deliveries ?? {};
   const fail = (error: string, warnings: string[] = []): InstallToolsResult => ({
     results: tools.map((tool) => ({ tool, success: false, error })),
     pointers: { written: [], reached: [], warnings: [] },
     warnings,
+    registered: [],
     plan: [],
   });
 
@@ -554,7 +577,7 @@ export function installTools(
 
   let plan: Artifact[];
   try {
-    plan = planForScope(tools, loadCanonicalSources(), overrides, scope);
+    plan = planForScope(tools, loadCanonicalSources(), deliveries, scope);
   } catch (err) {
     const msg = err instanceof Error ? err.message : "unknown error";
     return fail(`Could not read the packaged OCR sources: ${msg}`, canonical.warnings);
@@ -570,7 +593,10 @@ export function installTools(
       ? { tool, success: false, error: `Failed to install OCR commands to ${tool.commands?.dir}` }
       : { tool, success: true };
   });
-  return { results, pointers: pointerOutcome(applied), warnings: canonical.warnings, plan };
+  const registered = applied.written
+    .filter((a) => a.surface === "package-registration")
+    .map((a) => a.path);
+  return { results, pointers: pointerOutcome(applied), warnings: canonical.warnings, registered, plan };
 }
 
 /** Some existing ancestor of `path` (below `root`) is a file, so nothing can be written there. */
@@ -595,7 +621,10 @@ export function describePlan(targetDir: string, plan: readonly Artifact[]): stri
     if (isForeign(targetDir, a)) return "foreign";
     if (blockedByFile(targetDir, path)) return "blocked";
     const existing = currentContent(path);
-    return existing !== undefined && sameContent(existing, a.content) ? "unchanged" : "changed";
+    const content = renderArtifact(a, existing);
+    return existing !== undefined && content !== undefined && sameContent(existing, content)
+      ? "unchanged"
+      : "changed";
   };
   const lines: string[] = [];
   const groups = new Map<string, Artifact[]>();
@@ -618,6 +647,15 @@ export function describePlan(targetDir: string, plan: readonly Artifact[]): stri
     }[status(a)];
     lines.push(`${a.path} (${note})`);
   }
+  for (const a of plan.filter((a) => a.surface === "package-registration")) {
+    const note = {
+      foreign: "not a JSON object OCR can edit — will be left untouched",
+      blocked: "cannot be written: a file is in the way",
+      unchanged: "package registered, unchanged",
+      changed: "registers the package",
+    }[status(a)];
+    lines.push(`${a.path} (${note})`);
+  }
   return lines;
 }
 
@@ -625,12 +663,13 @@ export function describePlan(targetDir: string, plan: readonly Artifact[]): stri
 export function planForScope(
   tools: AIToolConfig[],
   sources: CanonicalSources,
-  overrides: ToolOverrides,
+  deliveries: HarnessDeliveries,
   scope: CanonicalScope,
 ): Artifact[] {
-  return planToolArtifacts(tools, sources, overrides).filter((a) =>
-    a.surface === "command-reference" ? scope.commands : scope.skills,
-  );
+  // A registration stands in for both surfaces, so either one keeps it.
+  const inScope = { "command-reference": scope.commands, "skill-pointer": scope.skills,
+    "package-registration": scope.commands || scope.skills };
+  return planToolArtifacts(tools, sources, deliveries).filter((a) => inScope[a.surface]);
 }
 
 /**
@@ -760,12 +799,12 @@ export function findStaleSkillPointers(
   targetDir: string,
   registry: readonly AIToolConfig[],
   selected: readonly AIToolConfig[],
-  overrides: ToolOverrides,
+  deliveries: HarnessDeliveries,
   reached: readonly string[],
 ): string[] {
   const unreached = selected.filter(
     (t) =>
-      surfaceEnabled(overrides, t, "skills") &&
+      surfaceEnabled(deliveries, t, "skills") &&
       (t.skillsDirs?.length ?? 0) > 0 &&
       !(t.skillsDirs ?? []).some((dir) => reached.includes(skillPointerPath(dir))),
   );
@@ -789,19 +828,23 @@ export function expectedReachedPointers(
     .map((a) => a.path);
 }
 
+export type SupersededCommands = { dir: string; packageName: string };
+
 /**
- * Command-reference directories of selected tools whose commands are turned
- * off (e.g. by the OCR plugin) but that still hold OCR's references.
+ * Command-reference directories of selected tools whose chosen package now
+ * provides the commands, but that still hold OCR's references.
  */
 export function supersededCommandDirs(
   targetDir: string,
   selected: readonly AIToolConfig[],
-  overrides: ToolOverrides,
-): string[] {
+  deliveries: HarnessDeliveries,
+): SupersededCommands[] {
   return detectConfiguredTools(
     targetDir,
-    selected.filter((t) => t.commands && !surfaceEnabled(overrides, t, "commands")),
-  ).flatMap((t) => (t.commands ? [t.commands.dir] : []));
+    selected.filter((t) => t.commands && !surfaceEnabled(deliveries, t, "commands")),
+  ).flatMap((t) =>
+    t.commands && t.package ? [{ dir: t.commands.dir, packageName: t.package.name }] : [],
+  );
 }
 
 /** User-facing lines for stale pointers, so init and update share one copy. */
@@ -812,11 +855,11 @@ export function formatStalePointerWarnings(paths: string[]): string[] {
   );
 }
 
-/** User-facing lines for OCR command references a plugin now provides. */
-export function formatSupersededCommandWarnings(dirs: string[]): string[] {
+/** User-facing lines for OCR command references a package now provides. */
+export function formatSupersededCommandWarnings(dirs: readonly SupersededCommands[]): string[] {
   return dirs.map(
-    (dir) =>
-      `${dir} still holds OCR command references the OCR plugin now provides — delete OCR's files there if unwanted`,
+    ({ dir, packageName }) =>
+      `${dir} still holds OCR command references that ${packageName} now provides — delete OCR's files there if unwanted`,
   );
 }
 

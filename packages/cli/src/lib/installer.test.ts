@@ -525,11 +525,12 @@ describe("skill pointer planning and detection", () => {
     ]);
   });
 
-  it("leaves Claude Code out of the cover when its skills are turned off", () => {
-    expect(
-      plannedSkillPointers([tool("claude"), tool("cursor")], { claude: { skills: false } }),
-    ).toEqual([".agents/skills/ocr/SKILL.md"]);
-    expect(plannedSkillPointers([tool("claude")], { claude: { skills: false } })).toEqual([]);
+  it("leaves Claude Code out of the cover when the team chose its package", () => {
+    const pkg = { claude: { delivery: "package" as const } };
+    expect(plannedSkillPointers([tool("claude"), tool("cursor")], pkg)).toEqual([
+      ".agents/skills/ocr/SKILL.md",
+    ]);
+    expect(plannedSkillPointers([tool("claude")], pkg)).toEqual([]);
   });
 
   it("plans one pointer for tools that share a skills directory", () => {
@@ -691,13 +692,51 @@ describe("installTools", () => {
     expect(existsSync(join(testDir, ".cursor/commands/ocr/review.md"))).toBe(true);
   });
 
-  it("skips Claude Code's skill and commands under the plugin override", () => {
-    installTools(testDir, [tool("claude")], {
-      overrides: { claude: { skills: false, commands: false } },
+  it("registers the plugin instead of writing Claude Code files under package delivery", () => {
+    const settingsPath = join(testDir, ".claude/settings.json");
+    mkdirSync(join(testDir, ".claude"), { recursive: true });
+    writeFileSync(settingsPath, JSON.stringify({ permissions: { allow: ["Bash(ls)"] } }));
+
+    const result = installTools(testDir, [tool("claude")], {
+      deliveries: { claude: { delivery: "package" } },
     });
 
-    expect(existsSync(join(testDir, ".claude"))).toBe(false);
+    expect(existsSync(join(testDir, ".claude/skills"))).toBe(false);
+    expect(existsSync(join(testDir, ".claude/commands"))).toBe(false);
     expect(existsSync(join(testDir, ".ocr/skills/SKILL.md"))).toBe(true);
+    const settings = JSON.parse(readFileSync(settingsPath, "utf-8"));
+    expect(settings.permissions).toEqual({ allow: ["Bash(ls)"] });
+    expect(settings.enabledPlugins).toEqual({ "ocr@aclarify": true });
+    expect(settings.extraKnownMarketplaces.aclarify.source).toEqual({
+      source: "github",
+      repo: "spencermarx/open-code-review",
+    });
+    expect(result.pointers.warnings).toEqual([]);
+
+    // Second run: nothing missing, so the settings file is not rewritten.
+    const again = installTools(testDir, [tool("claude")], {
+      deliveries: { claude: { delivery: "package" } },
+    });
+    expect(again.plan.map((a) => a.surface)).toEqual(["package-registration"]);
+    expect(readFileSync(settingsPath, "utf-8")).toBe(
+      JSON.stringify(settings, null, 2) + "\n",
+    );
+  });
+
+  it("leaves settings that are not a JSON object alone, with a warning", () => {
+    const settingsPath = join(testDir, ".claude/settings.json");
+    mkdirSync(join(testDir, ".claude"), { recursive: true });
+    writeFileSync(settingsPath, "{ not json");
+
+    const result = installTools(testDir, [tool("claude")], {
+      deliveries: { claude: { delivery: "package" } },
+    });
+
+    expect(readFileSync(settingsPath, "utf-8")).toBe("{ not json");
+    expect(result.pointers.warnings).toEqual([
+      expect.stringContaining(".claude/settings.json is not a JSON object OCR can edit"),
+    ]);
+    expect(result.results.every((r) => r.success)).toBe(true);
   });
 
   it("refreshes only commands for the commands scope", () => {

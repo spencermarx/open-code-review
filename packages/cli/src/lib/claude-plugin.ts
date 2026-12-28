@@ -1,95 +1,111 @@
 /**
- * Detect the OCR Claude Code plugin. When it is enabled, Claude Code already
- * has the `ocr` skill and the `/ocr:*` commands from the plugin, so the
- * project skill pointer and command references would only duplicate them.
+ * The Claude Code adapter's package: the OCR Claude Code plugin. When the
+ * team chooses it (`harnesses.claude.delivery: "package"`), Claude Code gets
+ * the `ocr` skill and the `/ocr:*` commands from the plugin, so OCR writes no
+ * `.claude/skills` or `.claude/commands` files and registers the plugin in
+ * the committed `.claude/settings.json` instead.
  */
-import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
-import type { AIToolConfig } from "./config.js";
-import type { SurfaceToggles, ToolOverrides } from "./install-plan.js";
+import { readFileSync, realpathSync } from "node:fs";
+import { isAbsolute, join, relative, resolve } from "node:path";
+import type { HarnessPackage } from "./config.js";
 
 /** `enabledPlugins` key of the OCR plugin: `<plugin>@<marketplace>`. */
 export const OCR_PLUGIN_KEY = "ocr@aclarify";
+const MARKETPLACE = "aclarify";
+const MARKETPLACE_REPO = "spencermarx/open-code-review";
 
-/** The plugin's value in one settings file, or undefined if it is not set there. */
-function enabledIn(path: string): boolean | undefined {
+function readJson(path: string): unknown {
   try {
-    const settings: unknown = JSON.parse(readFileSync(path, "utf-8"));
-    if (typeof settings !== "object" || settings === null) return undefined;
-    const plugins = (settings as { enabledPlugins?: unknown }).enabledPlugins;
-    if (typeof plugins !== "object" || plugins === null) return undefined;
-    const value = (plugins as Record<string, unknown>)[OCR_PLUGIN_KEY];
-    return typeof value === "boolean" ? value : undefined;
+    return JSON.parse(readFileSync(path, "utf-8"));
   } catch {
     return undefined;
   }
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** The plugin's `enabledPlugins` value in one settings file, if it sets one. */
+function enabledIn(path: string): boolean | undefined {
+  const settings = readJson(path);
+  const plugins = isRecord(settings) ? settings.enabledPlugins : undefined;
+  const value = isRecord(plugins) ? plugins[OCR_PLUGIN_KEY] : undefined;
+  return typeof value === "boolean" ? value : undefined;
+}
+
 /**
- * The settings file that enables the OCR plugin for this project, or
- * undefined. Claude Code's precedence applies: `.claude/settings.local.json`
- * over `.claude/settings.json` over the user's `~/.claude/settings.json`; a
- * higher file that sets it `false` turns it off.
+ * The plugin's enabled state for this project, by Claude Code's precedence:
+ * `.claude/settings.local.json` over `.claude/settings.json` over
+ * `~/.claude/settings.json`. Undefined when no file sets it.
  */
-export function ocrPluginSource(
-  targetDir: string,
-  homeDir: string = homedir(),
-): string | undefined {
-  const files = [
-    { path: join(targetDir, ".claude", "settings.local.json"), label: ".claude/settings.local.json" },
-    { path: join(targetDir, ".claude", "settings.json"), label: ".claude/settings.json" },
-    { path: join(homeDir, ".claude", "settings.json"), label: "~/.claude/settings.json" },
-  ];
-  for (const file of files) {
-    const value = enabledIn(file.path);
-    if (value !== undefined) return value ? file.label : undefined;
+export function pluginEnabledState(targetDir: string, homeDir: string): boolean | undefined {
+  for (const path of [
+    join(targetDir, ".claude", "settings.local.json"),
+    join(targetDir, ".claude", "settings.json"),
+    join(homeDir, ".claude", "settings.json"),
+  ]) {
+    const value = enabledIn(path);
+    if (value !== undefined) return value;
   }
   return undefined;
 }
 
-/** Is the OCR plugin enabled for this project? See `ocrPluginSource`. */
-export function isOcrPluginEnabled(
-  targetDir: string,
-  homeDir: string = homedir(),
-): boolean {
-  return ocrPluginSource(targetDir, homeDir) !== undefined;
+function canonical(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
 }
 
-/** The Claude Code surfaces the plugin provides, so OCR skips them. */
-export const PLUGIN_OVERRIDE: SurfaceToggles = { skills: false, commands: false };
-
-export type EffectiveOverrides = {
-  overrides: ToolOverrides;
-  /** Settings file that enabled the plugin, when detection applied this run. */
-  pluginSource?: string;
-};
+/** `dir` is `root` or inside it. */
+function isWithin(root: string, dir: string): boolean {
+  const rel = relative(canonical(root), canonical(dir));
+  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+}
 
 /**
- * Overrides for this run. Plugin state is per machine (it may come from the
- * user's own settings), so it is detected on every run and never saved into
- * the shared `.ocr/cli-config.json`. A saved `toolOverrides.claude` is an
- * explicit choice and wins over detection.
+ * Does Claude Code's install record list the plugin for `targetDir`: a user
+ * install, or a project/local install for this directory or an ancestor? The
+ * record (`installed_plugins.json` in the plugins root) is read directly; it
+ * is not a promised interface, so a miss only makes OCR print the install
+ * command.
  */
-export function effectiveOverrides(
-  targetDir: string,
-  saved: ToolOverrides,
-  tools: readonly AIToolConfig[],
-  homeDir: string = homedir(),
-): EffectiveOverrides {
-  if (saved.claude !== undefined || !tools.some((t) => t.id === "claude")) {
-    return { overrides: saved };
-  }
-  const pluginSource = ocrPluginSource(targetDir, homeDir);
-  return pluginSource
-    ? { overrides: { ...saved, claude: PLUGIN_OVERRIDE }, pluginSource }
-    : { overrides: saved };
+export function isPluginInstalledFor(targetDir: string, homeDir: string): boolean {
+  const root =
+    process.env.CLAUDE_CODE_PLUGIN_CACHE_DIR || join(homeDir, ".claude", "plugins");
+  const record = readJson(join(root, "installed_plugins.json"));
+  const plugins = isRecord(record) ? record.plugins : undefined;
+  const installs = isRecord(plugins) ? plugins[OCR_PLUGIN_KEY] : undefined;
+  if (!Array.isArray(installs)) return false;
+  return installs.some(
+    (install) =>
+      isRecord(install) &&
+      (install.scope === "user" ||
+        (typeof install.projectPath === "string" &&
+          isWithin(install.projectPath, targetDir))),
+  );
 }
 
-/** The user-facing note for a run where the plugin was detected. */
-export function pluginNote(pluginSource: string): string[] {
-  return [
-    `OCR Claude Code plugin enabled in ${pluginSource} — skipping the project skill and commands for Claude Code.`,
-    'To install them anyway, set "toolOverrides": { "claude": { "skills": true, "commands": true } } in .ocr/cli-config.json.',
-  ];
-}
+export const claudeCodePlugin: HarnessPackage = {
+  id: OCR_PLUGIN_KEY,
+  name: "the OCR Claude Code plugin",
+  provides: ["skills", "commands"],
+  registration: {
+    path: ".claude/settings.json",
+    add: {
+      enabledPlugins: { [OCR_PLUGIN_KEY]: true },
+      extraKnownMarketplaces: {
+        [MARKETPLACE]: { source: { source: "github", repo: MARKETPLACE_REPO } },
+      },
+    },
+  },
+  installCommands: [
+    `claude plugin marketplace add ${MARKETPLACE_REPO}`,
+    `claude plugin install ${OCR_PLUGIN_KEY} --scope project`,
+  ],
+  isInstalled: (targetDir, homeDir) =>
+    isPluginInstalledFor(targetDir, homeDir) &&
+    pluginEnabledState(targetDir, homeDir) !== false,
+};

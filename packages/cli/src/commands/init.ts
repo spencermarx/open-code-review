@@ -1,6 +1,7 @@
 import { Command } from "commander";
-import { checkbox } from "@inquirer/prompts";
+import { checkbox, select } from "@inquirer/prompts";
 import chalk from "chalk";
+import { homedir } from "node:os";
 import ora from "ora";
 import {
   AI_TOOLS,
@@ -17,7 +18,13 @@ import {
   formatSupersededCommandWarnings,
   supersededCommandDirs,
 } from "../lib/installer.js";
-import { effectiveOverrides, pluginNote } from "../lib/claude-plugin.js";
+import {
+  defaultDelivery,
+  deliveryNotices,
+  resolveDeliveries,
+  toolsWithPackage,
+} from "../lib/harness-delivery.js";
+import type { Delivery, HarnessDeliveries } from "../lib/install-plan.js";
 import {
   injectIntoProjectFiles,
   findStaleInstructionFiles,
@@ -26,8 +33,9 @@ import {
 import { printBanner } from "../lib/banner.js";
 import {
   getConfiguredToolIds,
-  getToolOverrides,
+  getHarnessDeliveries,
   setConfiguredToolIds,
+  setHarnessDeliveries,
   stampCliVersion,
 } from "../lib/cli-config.js";
 import { CLI_VERSION } from "../lib/version.js";
@@ -43,8 +51,12 @@ export const initCommand = new Command("init")
     "-t, --tools <tools>",
     `Comma-separated tool IDs or "all" (${getToolIds().join(", ")})`,
   )
+  .option(
+    "--packages <tools>",
+    'Tools that get OCR from their harness package instead of project files, or "none" (claude: the OCR Claude Code plugin)',
+  )
   .option("--no-inject", "Skip injecting instructions into project instruction files (AGENTS.md + each tool's native file)")
-  .action(async (options: { tools?: string; inject: boolean }) => {
+  .action(async (options: { tools?: string; packages?: string; inject: boolean }) => {
     printBanner();
 
     const depResult = checkDependencies();
@@ -108,20 +120,30 @@ export const initCommand = new Command("init")
       }
     }
 
+    // The team's delivery per harness with a package: asked interactively
+    // (pre-selected by the saved choice, then this machine's state), else
+    // taken from --packages or the saved choice.
+    const savedDeliveries = getHarnessDeliveries(targetDir);
+    let deliveries: HarnessDeliveries;
+    try {
+      deliveries =
+        options.tools || options.packages !== undefined
+          ? resolveDeliveries(selectedTools, savedDeliveries, options.packages)
+          : await askDeliveries(targetDir, selectedTools, savedDeliveries);
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith("--packages")) {
+        console.error(chalk.red(`Error: ${error.message}`));
+        process.exit(1);
+      }
+      console.log(chalk.yellow("\nOperation cancelled."));
+      process.exit(0);
+    }
+
     console.log();
     const spinner = ora("Installing OCR...").start();
 
-    // Claude Code already has the skill and commands when the OCR plugin is
-    // enabled. Detected per run (plugin state is per machine); an explicit
-    // saved `toolOverrides.claude` wins.
-    const { overrides, pluginSource } = effectiveOverrides(
-      targetDir,
-      getToolOverrides(targetDir),
-      selectedTools,
-    );
-
     spinner.text = "Installing for selected tools...";
-    const install = installTools(targetDir, selectedTools, { overrides });
+    const install = installTools(targetDir, selectedTools, { deliveries });
     const results = install.results;
     const pointers = install.pointers;
 
@@ -140,16 +162,14 @@ export const initCommand = new Command("init")
       for (const path of pointers.written) {
         console.log(`  ${chalk.green("✓")} ${path}`);
       }
-
-      if (pluginSource) {
-        for (const line of pluginNote(pluginSource)) {
-          console.log(chalk.dim(`  ${line}`));
-        }
+      for (const path of install.registered) {
+        console.log(`  ${chalk.green("✓")} ${path} (package registered)`);
       }
 
-      // Save configured tools and stamp CLI version for drift detection
+      // Save configured tools, the team's deliveries, and stamp CLI version
       const successfulToolIds = successful.map((r) => r.tool.id);
       setConfiguredToolIds(targetDir, successfulToolIds);
+      setHarnessDeliveries(targetDir, deliveries);
       stampCliVersion(targetDir, CLI_VERSION);
     }
 
@@ -175,16 +195,21 @@ export const initCommand = new Command("init")
       targetDir,
       AI_TOOLS,
       selectedTools,
-      overrides,
+      deliveries,
       pointers.reached,
     );
+    const notices = deliveryNotices(targetDir, selectedTools, deliveries);
     for (const warning of [
       ...formatStalePointerWarnings(stalePointers),
       ...formatSupersededCommandWarnings(
-        supersededCommandDirs(targetDir, selectedTools, overrides),
+        supersededCommandDirs(targetDir, selectedTools, deliveries),
       ),
+      ...notices.warnings,
     ]) {
       console.log(chalk.yellow(`  ⚠ ${warning}`));
+    }
+    for (const note of notices.notes) {
+      console.log(chalk.dim(`  ${note}`));
     }
 
     if (options.inject && successful.length > 0) {
@@ -247,3 +272,33 @@ export const initCommand = new Command("init")
     }
     console.log();
   });
+
+/** Ask, per selected harness with a package, how it gets OCR. */
+async function askDeliveries(
+  targetDir: string,
+  selected: readonly AIToolConfig[],
+  saved: HarnessDeliveries,
+): Promise<HarnessDeliveries> {
+  const deliveries: HarnessDeliveries = {};
+  for (const tool of toolsWithPackage(selected)) {
+    const installed = tool.package.isInstalled(targetDir, homedir());
+    const delivery = await select<Delivery>({
+      message: `How should ${tool.name} get OCR's skills and commands? (saved for the whole team)`,
+      choices: [
+        {
+          name: `From ${tool.package.name} (${tool.package.id})${installed ? chalk.dim(" (installed here)") : ""}`,
+          value: "package",
+          description: "Each teammate installs the package; OCR registers it in the project settings.",
+        },
+        {
+          name: "From project files OCR writes",
+          value: "project",
+          description: "Works without installing anything else.",
+        },
+      ],
+      default: defaultDelivery(targetDir, tool, saved),
+    });
+    deliveries[tool.id] = { delivery };
+  }
+  return deliveries;
+}
