@@ -29,8 +29,17 @@
 - [x] 4.6 Stale pointers from the plan; `update --prune` removes OCR-managed ones only.
 - [x] 4.7 E2E coverage for 4.1, 4.4, 4.5, 4.6.
 
-## 5. Docs and validation
+## 5. Per-harness package delivery (operator decision 2026-12-28)
 
-- [x] 5.1 README tool tables (`skillsDirs`, plugin note, `--prune`).
-- [x] 5.2 `nx run-many -t typecheck lint test` and `cli-e2e`.
-- [ ] 5.3 One `ocr-review-loop` on PR #81 to APPROVE.
+- [x] 5.1 Refactor (no behaviour change): move the Claude plugin logic behind a `package.strategy` on the registry entry; no `"claude"` checks outside the adapter.
+- [x] 5.2 Saved `harnesses.<id>.delivery` replaces `toolOverrides`; the planner drops `provides` surfaces for `package`.
+- [x] 5.3 Registration artifact: JSON merge into the harness's project settings (missing keys only, foreign file left alone, write-if-changed).
+- [x] 5.4 `init` asks per harness with a package (pre-selected by saved choice, then detection); `--packages <tools|none>` for non-interactive runs; `update` follows the saved choice.
+- [x] 5.5 Per-run warning with the strategy's install command when the package is missing on this machine.
+- [x] 5.6 Unit and e2e tests (HOME isolated); README.
+
+## 6. Docs and validation
+
+- [x] 6.1 README tool tables (`skillsDirs`, plugin note, `--prune`).
+- [x] 6.2 `nx run-many -t typecheck lint test` and `cli-e2e`.
+- [ ] 6.3 One `ocr-review-loop` on PR #81 to APPROVE.

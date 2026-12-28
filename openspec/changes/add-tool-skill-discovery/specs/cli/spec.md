@@ -2,7 +2,7 @@
 
 ### Requirement: Install Plan
 
-The CLI SHALL compute every file `ocr init` and `ocr update` write as one plan: a pure function of the tool registry, the saved selection and the files on disk. The same plan SHALL drive the real run, `--dry-run`, stale-file reports and pruning. The executor SHALL write a file only when its content differs, and SHALL never overwrite or delete a file OCR did not write.
+The CLI SHALL compute every file `ocr init` and `ocr update` write as one plan: a pure function of the tool registry, the saved selection and delivery, and the files on disk. The same plan SHALL drive the real run, `--dry-run`, stale-file reports and pruning. The executor SHALL write a file only when its content differs, and SHALL never overwrite or delete a file OCR did not write.
 
 #### Scenario: Re-running changes nothing
 
@@ -108,41 +108,55 @@ Each tool SHALL declare every project skills directory its vendor documents it s
 - **THEN** Codex is installed and saved as a configured tool
 - **AND** the CLI prints a warning naming `.agents/skills/ocr/SKILL.md`
 
-### Requirement: Claude Code Plugin Detection
+### Requirement: Harness Package Delivery
 
-When the OCR Claude Code plugin (`ocr@aclarify`) is enabled in a Claude settings file (local over project over user), the CLI SHALL skip the Claude Code skill pointer and command references and SHALL name that file. `init` and `update` SHALL detect this on every run and SHALL NOT save it. An explicit `toolOverrides.claude` in `.ocr/cli-config.json` SHALL win.
+A tool MAY declare a package that gives OCR surfaces inside that harness (Claude Code: plugin `ocr@aclarify`, skills and commands). The team's delivery per tool, `project` or `package`, SHALL be saved in `.ocr/cli-config.json` under `harnesses`. With `package`, the plan SHALL skip the package's surfaces and register the package in the harness's project settings. Detection SHALL only pre-select `init`'s choice and SHALL NOT change a saved one.
 
-#### Scenario: Plugin enabled
+#### Scenario: Team chooses the plugin
 
-- **GIVEN** `.claude/settings.json` has `"enabledPlugins": { "ocr@aclarify": true }`
-- **WHEN** user runs `ocr init --tools claude`, then `ocr update`
-- **THEN** neither `.claude/skills/ocr/SKILL.md` nor `.claude/commands/ocr/` is written
-- **AND** each run prints that the OCR plugin is enabled in `.claude/settings.json`
-- **AND** `.ocr/cli-config.json` gains no `toolOverrides`
+- **GIVEN** user runs `ocr init --tools claude --packages claude`
+- **WHEN** installation completes
+- **THEN** `.ocr/cli-config.json` has `"harnesses": { "claude": { "delivery": "package" } }`
+- **AND** neither `.claude/skills/ocr/SKILL.md` nor `.claude/commands/ocr/` is written
+- **AND** `.claude/settings.json` gains `enabledPlugins` `ocr@aclarify` and the `aclarify` marketplace in `extraKnownMarketplaces`, and keeps its other keys
 
-#### Scenario: Plugin enabled only for one developer
+#### Scenario: Teammate without the plugin
 
-- **GIVEN** one developer enables the plugin in `~/.claude/settings.json` and commits `.ocr/`
-- **WHEN** a teammate without the plugin runs `ocr update`
-- **THEN** the teammate gets the Claude Code skill pointer and command references
+- **GIVEN** the saved delivery for `claude` is `package` and the plugin is not installed on this machine
+- **WHEN** user runs `ocr update`
+- **THEN** no Claude Code skill pointer or command reference is written
+- **AND** the CLI prints a warning that names the plugin and the command that installs it
 
-#### Scenario: Plugin covers only Claude Code
+#### Scenario: Saved choice wins over detection
 
-- **GIVEN** the OCR plugin is enabled
+- **GIVEN** the saved delivery for `claude` is `project` and the plugin is installed on this machine
+- **WHEN** user runs `ocr update`
+- **THEN** `.claude/skills/ocr/SKILL.md` and `.claude/commands/ocr/` are written
+- **AND** `.ocr/cli-config.json` keeps `project`
+
+#### Scenario: Detection pre-selects the choice
+
+- **GIVEN** no saved delivery for `claude` and the plugin installed on this machine
+- **WHEN** user runs `ocr init` interactively and selects Claude Code
+- **THEN** the delivery question for Claude Code has the plugin pre-selected
+
+#### Scenario: Package covers only its harness
+
+- **GIVEN** the saved delivery for `claude` is `package`
 - **WHEN** user runs `ocr init --tools claude,cursor`
 - **THEN** the only pointer is `.agents/skills/ocr/SKILL.md`
 
-#### Scenario: Older install gains the plugin
+#### Scenario: Install moves to the plugin
 
 - **GIVEN** an install with `claude` that has `.claude/skills/ocr/SKILL.md` and `.claude/commands/ocr/`
-- **WHEN** the plugin is enabled and user runs `ocr update`
+- **WHEN** the saved delivery becomes `package` and user runs `ocr update`
 - **THEN** the CLI reports the pointer as stale and the command directory as provided by the plugin
 
-#### Scenario: User turns the project install back on
+#### Scenario: Settings file OCR cannot read
 
-- **GIVEN** the plugin is enabled and `.ocr/cli-config.json` sets `toolOverrides.claude` to `{ "skills": true, "commands": true }`
+- **GIVEN** the saved delivery for `claude` is `package` and `.claude/settings.json` is not a JSON object
 - **WHEN** user runs `ocr update`
-- **THEN** `.claude/skills/ocr/SKILL.md` and `.claude/commands/ocr/` are written
+- **THEN** the file is left unchanged and the CLI prints a warning naming it
 
 ### Requirement: Stale Pointer Pruning
 
