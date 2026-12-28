@@ -53,6 +53,14 @@ async function render(
 }
 
 describe('OcrChangelogRenderer', () => {
+  // The it.each below follows the set, so it cannot see an entry removed.
+  // This case is the guard on which tools the set must hold.
+  it('lists the known tool identities', () => {
+    expect([...NON_PERSON_AUTHOR_EMAILS]).toEqual(
+      expect.arrayContaining(['ruv@ruv.net', 'noreply@anthropic.com']),
+    );
+  });
+
   it.each([...NON_PERSON_AUTHOR_EMAILS])(
     'leaves the tool with email %s out of the Thank You section',
     async (email) => {
@@ -67,10 +75,14 @@ describe('OcrChangelogRenderer', () => {
   );
 
   it('drops Claude co-authors whatever model name they carry', async () => {
-    const out = await render([
-      change([SPENCER, { name: 'Claude Opus 5.5', email: 'noreply@anthropic.com' }]),
-    ]);
+    const names = ['Claude', 'Claude Opus 5.5', 'Claude Sonnet 4.5'];
+    const out = await render(
+      names.map((name) =>
+        change([SPENCER, { name, email: 'noreply@anthropic.com' }]),
+      ),
+    );
 
+    expect(out).toContain('- Spencer Marx');
     expect(out).not.toContain('Claude');
   });
 
