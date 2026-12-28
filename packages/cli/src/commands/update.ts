@@ -113,7 +113,7 @@ export const updateCommand = new Command("update")
       );
       console.log();
     }
-    const stale = (reached: readonly string[]) =>
+    const stalePointersFor = (reached: readonly string[]) =>
       scope.skills
         ? findStaleSkillPointers(targetDir, AI_TOOLS, toolsToUpdate, deliveries, reached)
         : [];
@@ -130,7 +130,7 @@ export const updateCommand = new Command("update")
           console.error(chalk.red(`  ✗ Could not read the packaged OCR sources: ${msg}`));
           process.exit(1);
         }
-        const stalePointers = stale(expectedReachedPointers(targetDir, plan));
+        const stalePointers = stalePointersFor(expectedReachedPointers(targetDir, plan));
         console.log(chalk.dim("  Would update:"));
         if (scope.skills) {
           console.log(chalk.dim("    • .ocr/skills/SKILL.md (main skill)"));
@@ -180,10 +180,10 @@ export const updateCommand = new Command("update")
           for (const result of successful) {
             console.log(`    ${chalk.green("✓")} ${result.tool.name}`);
           }
-          for (const path of install.pointers.written) {
+          for (const path of install.artifacts.written) {
             console.log(`    ${chalk.green("✓")} ${path}`);
           }
-          for (const path of install.registered) {
+          for (const path of install.artifacts.registered) {
             console.log(`    ${chalk.green("✓")} ${path} (package registered)`);
           }
         }
@@ -198,7 +198,7 @@ export const updateCommand = new Command("update")
           }
         }
 
-        const stalePointers = stale(install.pointers.reached);
+        const stalePointers = stalePointersFor(install.artifacts.reached);
         const pruned = options.prune
           ? pruneSkillPointers(targetDir, stalePointers)
           : { removed: [], warnings: [] };
@@ -206,10 +206,10 @@ export const updateCommand = new Command("update")
           console.log(`    ${chalk.green("✓")} removed ${path}`);
         }
 
-        // Preservation, skill-pointer and prune warnings
+        // Preservation, skill-pointer, registration and prune warnings
         const allWarnings = [
           ...install.warnings,
-          ...install.pointers.warnings,
+          ...install.artifacts.warnings,
           ...pruned.warnings,
         ];
         if (allWarnings.length > 0) {

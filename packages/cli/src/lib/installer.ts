@@ -203,14 +203,8 @@ export function loadCanonicalSources(): CanonicalSources {
 
 /** Is the file at `path` an OCR-generated skill pointer (has the marker line)? */
 export function isManagedSkillPointer(path: string): boolean {
-  if (!existsSync(path)) return false;
-  try {
-    return readFileSync(path, "utf-8")
-      .split(/\r?\n/)
-      .includes(SKILL_POINTER_MARKER);
-  } catch {
-    return false;
-  }
+  const content = currentContent(path);
+  return content !== undefined && hasMarkerLine(content, SKILL_POINTER_MARKER);
 }
 
 /** Pointer paths the plan writes for `tools`. */
@@ -221,26 +215,27 @@ export function plannedSkillPointers(
   return plannedSkillsDirs(tools, deliveries).map(skillPointerPath);
 }
 
-/** A planned pointer path exists and OCR did not write it, so it is left alone. */
-export function isForeignSkillPointer(targetDir: string, relPath: string): boolean {
-  const path = join(targetDir, relPath);
-  return existsSync(path) && !isManagedSkillPointer(path);
-}
-
-export type SkillPointerInstallResult = {
+/** What applying the plan did, beyond each tool's command references. */
+export type ArtifactOutcome = {
+  /** Skill pointers written this run. */
   written: string[];
   /** Pointers that exist (written now or unchanged) and so reach their tools. */
   reached: string[];
-  /** Problems that left a pointer unwritten. Never fails a tool's install. */
+  /** Settings files where a package registration was written this run. */
+  registered: string[];
+  /** Pointer and registration problems. Never fail a tool's install. */
   warnings: string[];
 };
 
-/** Pointer lines for the user: written paths, and warnings for the rest. */
-function pointerOutcome(applied: ApplyPlanResult): SkillPointerInstallResult {
+/** Lines for the user: written pointers and registrations, and warnings for the rest. */
+function artifactOutcome(applied: ApplyPlanResult): ArtifactOutcome {
   const isPointer = (a: Artifact) => a.surface === "skill-pointer";
   return {
     written: applied.written.filter(isPointer).map((a) => a.path),
     reached: [...applied.written, ...applied.unchanged].filter(isPointer).map((a) => a.path),
+    registered: applied.written
+      .filter((a) => a.surface === "package-registration")
+      .map((a) => a.path),
     warnings: [
       ...applied.foreign.map((a) =>
         a.surface === "package-registration"
@@ -540,11 +535,9 @@ export type InstallToolsOptions = {
 
 export type InstallToolsResult = {
   results: InstallResult[];
-  pointers: SkillPointerInstallResult;
+  artifacts: ArtifactOutcome;
   /** Warnings not tied to one tool (preservation, reviewer metadata). */
   warnings: string[];
-  /** Settings files where a package registration was written this run. */
-  registered: string[];
   /** The tool-directory plan that was applied. */
   plan: Artifact[];
 };
@@ -564,9 +557,8 @@ export function installTools(
   const deliveries = options.deliveries ?? {};
   const fail = (error: string, warnings: string[] = []): InstallToolsResult => ({
     results: tools.map((tool) => ({ tool, success: false, error })),
-    pointers: { written: [], reached: [], warnings: [] },
+    artifacts: { written: [], reached: [], registered: [], warnings: [] },
     warnings,
-    registered: [],
     plan: [],
   });
 
@@ -593,10 +585,7 @@ export function installTools(
       ? { tool, success: false, error: `Failed to install OCR commands to ${tool.commands?.dir}` }
       : { tool, success: true };
   });
-  const registered = applied.written
-    .filter((a) => a.surface === "package-registration")
-    .map((a) => a.path);
-  return { results, pointers: pointerOutcome(applied), warnings: canonical.warnings, registered, plan };
+  return { results, artifacts: artifactOutcome(applied), warnings: canonical.warnings, plan };
 }
 
 /** Some existing ancestor of `path` (below `root`) is a file, so nothing can be written there. */

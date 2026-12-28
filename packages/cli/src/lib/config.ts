@@ -73,10 +73,20 @@ export type SettingsRegistration = {
 };
 
 /**
+ * A package's state on this machine for a project: enabled, installed but
+ * turned off (`by` names the setting that turns it off), or not found.
+ */
+export type PackageStatus =
+  | { state: "enabled" }
+  | { state: "disabled"; by: string }
+  | { state: "missing" };
+
+/**
  * A harness's own OCR package (e.g. the Claude Code plugin). What differs
- * between harnesses is data; only the installed check is behaviour, so it is
- * the one strategy function. A harness gains package delivery by declaring
- * one of these on its registry entry, without changes to the planner.
+ * between harnesses is data; only the status check is behaviour, so it is
+ * the one strategy function. A harness whose project settings are a JSON
+ * object of objects gains package delivery by declaring one of these on its
+ * registry entry, without changes to the planner.
  */
 export type HarnessPackage = {
   /** The package id in the harness's own terms, e.g. `ocr@aclarify`. */
@@ -89,8 +99,8 @@ export type HarnessPackage = {
   registration: SettingsRegistration;
   /** Commands that install the package on a developer's machine. */
   installCommands: readonly string[];
-  /** Best-effort: is the package installed and enabled for `targetDir` on this machine? */
-  isInstalled(targetDir: string, homeDir: string): boolean;
+  /** Best-effort: the package's state for `targetDir` on this machine. */
+  status(targetDir: string, homeDir: string): PackageStatus;
 };
 
 export type AIToolConfig = {

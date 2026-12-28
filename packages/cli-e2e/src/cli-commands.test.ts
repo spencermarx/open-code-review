@@ -97,7 +97,7 @@ describe("CLI smoke tests", () => {
     const run = (args: string[], project: TempProject) =>
       spawnCli(args, {
         cwd: project.dir,
-        env: { HOME: home, USERPROFILE: home, CLAUDE_CODE_PLUGIN_CACHE_DIR: "" },
+        env: { HOME: home, USERPROFILE: home, CLAUDE_CODE_PLUGIN_CACHE_DIR: "", CLAUDE_CONFIG_DIR: "" },
       });
 
     it("ocr init --tools codex,claude writes each tool's pointer and keeps commands", async () => {
@@ -271,16 +271,38 @@ describe("CLI smoke tests", () => {
       expect(existsSync(resolve(project.dir, ".cursor", "commands", "ocr", "review.md"))).toBe(true);
     });
 
-    it("moving an install to the plugin reports what the plugin now provides", async () => {
+    const setSavedDelivery = (project: TempProject, delivery: string) => {
+      const path = resolve(project.dir, ".ocr", "cli-config.json");
+      const config = JSON.parse(readFileSync(path, "utf-8")) as Record<string, unknown>;
+      writeFileSync(path, JSON.stringify({ ...config, harnesses: { claude: { delivery } } }));
+    };
+
+    it("ocr update after the team moves to the plugin reports what the plugin now provides", async () => {
       const project = tracked(createTempProject());
       await run(["init", "--tools", "claude"], project);
+      setSavedDelivery(project, "package");
 
-      const result = await run(["init", "--tools", "claude", "--packages", "claude"], project);
+      const result = await run(["update"], project);
 
       expect(result.exitCode).toBe(0);
+      expect(result.stdout).toContain(".claude/settings.json (package registered)");
       expect(result.stdout).toContain(".claude/skills/ocr/SKILL.md is an OCR skill pointer");
       expect(result.stdout).toContain(
         ".claude/commands still holds OCR command references that the OCR Claude Code plugin now provides",
+      );
+    });
+
+    it("switching back to project files warns that the plugin is still registered", async () => {
+      const project = tracked(createTempProject());
+      await run(["init", "--tools", "claude", "--packages", "claude"], project);
+
+      const result = await run(["init", "--tools", "claude", "--packages", "none"], project);
+
+      expect(result.exitCode).toBe(0);
+      expect(configOf(project).harnesses).toEqual({ claude: { delivery: "project" } });
+      expect(existsSync(pointerIn(project.dir, ".claude/skills"))).toBe(true);
+      expect(result.stdout).toContain(
+        ".claude/settings.json still registers the OCR Claude Code plugin (ocr@aclarify)",
       );
     });
 

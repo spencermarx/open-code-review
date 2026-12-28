@@ -15,6 +15,9 @@ import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
 import {
   installTools,
+  describePlan,
+  loadCanonicalSources,
+  planForScope,
   pruneSkillPointers,
   generateSkillPointer,
   detectInstalledTools,
@@ -52,7 +55,7 @@ function tool(id: AIToolId): AIToolConfig {
  */
 function installOne(t: AIToolConfig, dir: string): InstallResult {
   const run = installTools(dir, [t]);
-  const warnings = [...run.warnings, ...run.pointers.warnings];
+  const warnings = [...run.warnings, ...run.artifacts.warnings];
   const result = run.results[0];
   if (!result) throw new Error("installTools returned no result");
   return { ...result, warnings: warnings.length > 0 ? warnings : undefined };
@@ -318,7 +321,7 @@ describe("installTools for one tool", () => {
 
 /** Install tools as `init` and `update` do: one plan through `installTools`. */
 function install(dir: string, ...ids: AIToolId[]) {
-  return installTools(dir, ids.map(tool)).pointers;
+  return installTools(dir, ids.map(tool)).artifacts;
 }
 
 describe("skill pointers", () => {
@@ -367,7 +370,7 @@ describe("skill pointers", () => {
 
   it("writes no pointer for a tool without a confirmed skills directory", () => {
     installOne(TEST_TOOL, testDir);
-    installTools(testDir, [TEST_TOOL]).pointers;
+    installTools(testDir, [TEST_TOOL]).artifacts;
 
     expect(existsSync(join(testDir, ".windsurf/skills"))).toBe(false);
     expect(existsSync(join(testDir, ".agents"))).toBe(false);
@@ -403,7 +406,7 @@ describe("skill pointers", () => {
 
     const again = installTools(testDir, [tool("codex")]);
 
-    expect(again.pointers.written).toEqual([]);
+    expect(again.artifacts.written).toEqual([]);
     expect(statSync(path).mtime.getTime()).toBe(old.getTime());
     expect(statSync(ref).mtime.getTime()).toBe(old.getTime());
   });
@@ -418,7 +421,7 @@ describe("skill pointers", () => {
 
     const again = installTools(testDir, [tool("codex")]);
 
-    expect(again.pointers.written).toEqual([]);
+    expect(again.artifacts.written).toEqual([]);
     expect(readFileSync(ref, "utf-8")).toContain("\r\n");
   });
 
@@ -431,7 +434,7 @@ describe("skill pointers", () => {
 
     expect(readFileSync(ref, "utf-8")).toBe("my own review command\n");
     expect(run.results[0]?.success).toBe(true);
-    expect(run.pointers.warnings.join("\n")).toContain(".codex/commands/ocr/review.md");
+    expect(run.artifacts.warnings.join("\n")).toContain(".codex/commands/ocr/review.md");
   });
 
   it("keeps the pointer out of a release's metadata.version bump", () => {
@@ -453,7 +456,7 @@ describe("skill pointers", () => {
       tool("codex"),
       tool("cursor"),
       tool("gemini"),
-    ]).pointers;
+    ]).artifacts;
 
     expect(readFileSync(path, "utf-8")).toBe(foreign);
     // Three tools share the directory; the warning is reported once.
@@ -467,7 +470,7 @@ describe("skill pointers", () => {
     writeFileSync(join(testDir, ".agents/skills"), "not a directory");
 
     const toolResult = installOne(tool("codex"), testDir);
-    const pointers = installTools(testDir, [tool("codex")]).pointers;
+    const pointers = installTools(testDir, [tool("codex")]).artifacts;
 
     expect(toolResult.success).toBe(true);
     expect(existsSync(join(testDir, ".codex/commands/ocr/review.md"))).toBe(true);
@@ -632,8 +635,8 @@ describe("skill pointer planning and detection", () => {
 
     // The plan wants `.agents/skills` (foreign); Cursor still reads the old `.claude` pointer.
     const run = installTools(testDir, selected);
-    expect(run.pointers.reached).toEqual([]);
-    expect(findStaleSkillPointers(testDir, AI_TOOLS, selected, {}, run.pointers.reached)).toEqual([]);
+    expect(run.artifacts.reached).toEqual([]);
+    expect(findStaleSkillPointers(testDir, AI_TOOLS, selected, {}, run.artifacts.reached)).toEqual([]);
   });
 
   it("prunes only OCR-managed pointers and their empty directory", () => {
@@ -687,7 +690,7 @@ describe("installTools", () => {
       ["claude", true],
       ["cursor", true],
     ]);
-    expect(result.pointers.written).toEqual([".claude/skills/ocr/SKILL.md"]);
+    expect(result.artifacts.written).toEqual([".claude/skills/ocr/SKILL.md"]);
     expect(existsSync(join(testDir, ".agents"))).toBe(false);
     expect(existsSync(join(testDir, ".cursor/commands/ocr/review.md"))).toBe(true);
   });
@@ -711,16 +714,45 @@ describe("installTools", () => {
       source: "github",
       repo: "spencermarx/open-code-review",
     });
-    expect(result.pointers.warnings).toEqual([]);
+    expect(result.artifacts.warnings).toEqual([]);
 
     // Second run: nothing missing, so the settings file is not rewritten.
     const again = installTools(testDir, [tool("claude")], {
       deliveries: { claude: { delivery: "package" } },
     });
     expect(again.plan.map((a) => a.surface)).toEqual(["package-registration"]);
+    expect(again.artifacts.registered).toEqual([]);
+    expect(result.artifacts.registered).toEqual([".claude/settings.json"]);
     expect(readFileSync(settingsPath, "utf-8")).toBe(
       JSON.stringify(settings, null, 2) + "\n",
     );
+  });
+
+  it("keeps the registration in a commands-only or skills-only update", () => {
+    const pkg = { claude: { delivery: "package" as const } };
+    const sources = loadCanonicalSources();
+    for (const scope of [
+      { commands: true, skills: false },
+      { commands: false, skills: true },
+    ]) {
+      expect(planForScope([tool("claude")], sources, pkg, scope).map((a) => a.surface)).toEqual([
+        "package-registration",
+      ]);
+    }
+    expect(planForScope([tool("claude")], sources, pkg, { commands: false, skills: false })).toEqual([]);
+  });
+
+  it("dry-run describes the registration from the same plan", () => {
+    const pkg = { claude: { delivery: "package" as const } };
+    const plan = planForScope([tool("claude")], loadCanonicalSources(), pkg, {
+      commands: true,
+      skills: true,
+    });
+    expect(describePlan(testDir, plan)).toEqual([".claude/settings.json (registers the package)"]);
+    installTools(testDir, [tool("claude")], { deliveries: pkg });
+    expect(describePlan(testDir, plan)).toEqual([
+      ".claude/settings.json (package registered, unchanged)",
+    ]);
   });
 
   it("leaves settings that are not a JSON object alone, with a warning", () => {
@@ -733,7 +765,7 @@ describe("installTools", () => {
     });
 
     expect(readFileSync(settingsPath, "utf-8")).toBe("{ not json");
-    expect(result.pointers.warnings).toEqual([
+    expect(result.artifacts.warnings).toEqual([
       expect.stringContaining(".claude/settings.json is not a JSON object OCR can edit"),
     ]);
     expect(result.results.every((r) => r.success)).toBe(true);
@@ -744,7 +776,7 @@ describe("installTools", () => {
       scope: { commands: true, skills: false },
     });
 
-    expect(result.pointers.written).toEqual([]);
+    expect(result.artifacts.written).toEqual([]);
     expect(existsSync(join(testDir, ".agents"))).toBe(false);
     expect(existsSync(join(testDir, ".ocr/skills"))).toBe(false);
     expect(existsSync(join(testDir, ".codex/commands/ocr/review.md"))).toBe(true);

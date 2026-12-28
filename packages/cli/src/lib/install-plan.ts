@@ -17,6 +17,7 @@ import {
   type PackageSurface,
   type SettingsRegistration,
 } from "./config.js";
+import { isRecord, parseJson } from "./json.js";
 
 /**
  * How a harness gets OCR's surfaces: `project` (OCR writes files into the
@@ -341,35 +342,36 @@ export function planRegistrations(
   );
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+/** The settings text parsed as a JSON object, `{}` when absent or blank, or undefined when OCR must not edit it. */
+function settingsObject(existing: string | undefined): Record<string, unknown> | undefined {
+  if (existing === undefined || existing.replace(/^\uFEFF/, "").trim() === "") return {};
+  const parsed = parseJson(existing);
+  return isRecord(parsed) ? parsed : undefined;
+}
+
+/** The indentation the file already uses (first indented line), else two spaces. */
+function detectIndent(text: string | undefined): string {
+  return /^([ \t]+)\S/m.exec(text ?? "")?.[1] ?? "  ";
 }
 
 /**
  * The settings file with the registration's missing keys added, or
- * undefined when `existing` is not a JSON object OCR can safely edit (left to
- * its owner). Values already set, including `false`, are never changed. When
- * nothing is missing the file is returned as is, so it is not rewritten.
+ * undefined when `existing` is not a JSON object of objects OCR can safely
+ * edit (left to its owner; a `null` counts as not an object). Values already
+ * set, including `false`, are never changed. When nothing is missing the file
+ * is returned as is, so it is not rewritten. A rewrite keeps the file's
+ * indentation, line endings and byte-order mark.
  */
 export function mergeSettings(
   existing: string | undefined,
   add: SettingsRegistration["add"],
 ): string | undefined {
-  let settings: Record<string, unknown> = {};
-  if (existing !== undefined && existing.trim() !== "") {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(existing);
-    } catch {
-      return undefined;
-    }
-    if (!isRecord(parsed)) return undefined;
-    settings = parsed;
-  }
+  const settings = settingsObject(existing);
+  if (settings === undefined) return undefined;
   let changed = false;
   const merged: Record<string, unknown> = { ...settings };
   for (const [key, entries] of Object.entries(add)) {
-    const current = merged[key] ?? {};
+    const current = key in merged ? merged[key] : {};
     if (!isRecord(current)) return undefined;
     const next = { ...current };
     for (const [subKey, value] of Object.entries(entries)) {
@@ -382,5 +384,25 @@ export function mergeSettings(
   }
   if (!changed && existing !== undefined) return existing;
   const eol = existing?.includes("\r\n") ? "\r\n" : "\n";
-  return (JSON.stringify(merged, null, 2) + "\n").replace(/\n/g, eol);
+  const bom = existing?.startsWith("\uFEFF") ? "\uFEFF" : "";
+  const body = JSON.stringify(merged, null, detectIndent(existing)) + "\n";
+  return bom + body.replace(/\n/g, eol);
+}
+
+/** Does the settings text still carry every entry of the registration, as OCR adds them? */
+export function registrationPresent(
+  existing: string | undefined,
+  add: SettingsRegistration["add"],
+): boolean {
+  const settings = settingsObject(existing);
+  if (!settings) return false;
+  return Object.entries(add).every(([key, entries]) => {
+    const current = settings[key];
+    return (
+      isRecord(current) &&
+      Object.entries(entries).every(
+        ([subKey, value]) => JSON.stringify(current[subKey]) === JSON.stringify(value),
+      )
+    );
+  });
 }

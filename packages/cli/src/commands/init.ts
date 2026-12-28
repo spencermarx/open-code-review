@@ -21,6 +21,7 @@ import {
 import {
   defaultDelivery,
   deliveryNotices,
+  PackagesArgError,
   resolveDeliveries,
   toolsWithPackage,
 } from "../lib/harness-delivery.js";
@@ -53,7 +54,9 @@ export const initCommand = new Command("init")
   )
   .option(
     "--packages <tools>",
-    'Tools that get OCR from their harness package instead of project files, or "none" (claude: the OCR Claude Code plugin)',
+    `Tools that get OCR from their harness package instead of project files, or "none" (${toolsWithPackage(AI_TOOLS)
+      .map((t) => `${t.id}: ${t.package.id}`)
+      .join(", ")})`,
   )
   .option("--no-inject", "Skip injecting instructions into project instruction files (AGENTS.md + each tool's native file)")
   .action(async (options: { tools?: string; packages?: string; inject: boolean }) => {
@@ -120,9 +123,10 @@ export const initCommand = new Command("init")
       }
     }
 
-    // The team's delivery per harness with a package: asked interactively
-    // (pre-selected by the saved choice, then this machine's state), else
-    // taken from --packages or the saved choice.
+    // The team's delivery per harness with a package: from --packages, else
+    // asked interactively (pre-selected by the saved choice, then this
+    // machine's state), else the saved choice. A bad --packages is a usage
+    // error; only the prompt's own cancel counts as a cancel.
     const savedDeliveries = getHarnessDeliveries(targetDir);
     let deliveries: HarnessDeliveries;
     try {
@@ -131,12 +135,15 @@ export const initCommand = new Command("init")
           ? resolveDeliveries(selectedTools, savedDeliveries, options.packages)
           : await askDeliveries(targetDir, selectedTools, savedDeliveries);
     } catch (error) {
-      if (error instanceof Error && error.message.startsWith("--packages")) {
+      if (error instanceof PackagesArgError) {
         console.error(chalk.red(`Error: ${error.message}`));
         process.exit(1);
       }
-      console.log(chalk.yellow("\nOperation cancelled."));
-      process.exit(0);
+      if (error instanceof Error && error.name === "ExitPromptError") {
+        console.log(chalk.yellow("\nOperation cancelled."));
+        process.exit(0);
+      }
+      throw error;
     }
 
     console.log();
@@ -145,7 +152,7 @@ export const initCommand = new Command("init")
     spinner.text = "Installing for selected tools...";
     const install = installTools(targetDir, selectedTools, { deliveries });
     const results = install.results;
-    const pointers = install.pointers;
+    const pointers = install.artifacts;
 
     spinner.stop();
 
@@ -162,7 +169,7 @@ export const initCommand = new Command("init")
       for (const path of pointers.written) {
         console.log(`  ${chalk.green("✓")} ${path}`);
       }
-      for (const path of install.registered) {
+      for (const path of pointers.registered) {
         console.log(`  ${chalk.green("✓")} ${path} (package registered)`);
       }
 
@@ -181,7 +188,7 @@ export const initCommand = new Command("init")
       }
     }
 
-    // Preservation and skill-pointer warnings (relevant for re-init scenarios)
+    // Preservation, skill-pointer and registration warnings (relevant for re-init scenarios)
     const allWarnings = [...install.warnings, ...pointers.warnings];
     if (allWarnings.length > 0) {
       console.log();
@@ -281,12 +288,15 @@ async function askDeliveries(
 ): Promise<HarnessDeliveries> {
   const deliveries: HarnessDeliveries = {};
   for (const tool of toolsWithPackage(selected)) {
-    const installed = tool.package.isInstalled(targetDir, homedir());
+    const status = tool.package.status(targetDir, homedir());
+    const here = { enabled: " (installed here)", disabled: " (installed here, turned off)", missing: "" }[
+      status.state
+    ];
     const delivery = await select<Delivery>({
       message: `How should ${tool.name} get OCR's skills and commands? (saved for the whole team)`,
       choices: [
         {
-          name: `From ${tool.package.name} (${tool.package.id})${installed ? chalk.dim(" (installed here)") : ""}`,
+          name: `From ${tool.package.name} (${tool.package.id})${chalk.dim(here)}`,
           value: "package",
           description: "Each teammate installs the package; OCR registers it in the project settings.",
         },
@@ -296,7 +306,7 @@ async function askDeliveries(
           description: "Works without installing anything else.",
         },
       ],
-      default: defaultDelivery(targetDir, tool, saved),
+      default: defaultDelivery(tool, saved, status),
     });
     deliveries[tool.id] = { delivery };
   }

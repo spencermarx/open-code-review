@@ -11,6 +11,8 @@ import {
 
 let project: string;
 let home: string;
+const ENV = ["CLAUDE_CODE_PLUGIN_CACHE_DIR", "CLAUDE_CONFIG_DIR"] as const;
+const savedEnv: Partial<Record<(typeof ENV)[number], string>> = {};
 
 function settings(root: string, file: string, enabled: boolean | undefined) {
   mkdirSync(join(root, ".claude"), { recursive: true });
@@ -29,10 +31,17 @@ function installRecord(installs: unknown) {
 beforeEach(() => {
   project = mkdtempSync(join(tmpdir(), "ocr-plugin-project-"));
   home = mkdtempSync(join(tmpdir(), "ocr-plugin-home-"));
-  delete process.env.CLAUDE_CODE_PLUGIN_CACHE_DIR;
+  for (const name of ENV) {
+    savedEnv[name] = process.env[name];
+    delete process.env[name];
+  }
 });
 
 afterEach(() => {
+  for (const name of ENV) {
+    if (savedEnv[name] === undefined) delete process.env[name];
+    else process.env[name] = savedEnv[name];
+  }
   rmSync(project, { recursive: true, force: true });
   rmSync(home, { recursive: true, force: true });
 });
@@ -44,28 +53,39 @@ describe("pluginEnabledState", () => {
 
   it("reads each of the three settings files", () => {
     settings(home, "settings.json", true);
-    expect(pluginEnabledState(project, home)).toBe(true);
+    expect(pluginEnabledState(project, home)).toEqual({
+      enabled: true,
+      file: "your user settings.json",
+    });
 
     rmSync(join(home, ".claude"), { recursive: true });
     settings(project, "settings.json", true);
-    expect(pluginEnabledState(project, home)).toBe(true);
+    expect(pluginEnabledState(project, home)).toEqual({ enabled: true, file: ".claude/settings.json" });
 
     rmSync(join(project, ".claude"), { recursive: true });
     settings(project, "settings.local.json", true);
-    expect(pluginEnabledState(project, home)).toBe(true);
+    expect(pluginEnabledState(project, home)?.file).toBe(".claude/settings.local.json");
   });
 
   it("lets local settings override project and user settings", () => {
     settings(home, "settings.json", true);
     settings(project, "settings.json", true);
     settings(project, "settings.local.json", false);
-    expect(pluginEnabledState(project, home)).toBe(false);
+    expect(pluginEnabledState(project, home)?.enabled).toBe(false);
+  });
+
+  it("reads user settings from CLAUDE_CONFIG_DIR when set", () => {
+    const dir = join(home, "config");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "settings.json"), JSON.stringify({ enabledPlugins: { [OCR_PLUGIN_KEY]: true } }));
+    process.env.CLAUDE_CONFIG_DIR = dir;
+    expect(pluginEnabledState(project, home)?.enabled).toBe(true);
   });
 
   it("falls through a file that does not mention the plugin", () => {
     settings(project, "settings.json", undefined);
     settings(home, "settings.json", true);
-    expect(pluginEnabledState(project, home)).toBe(true);
+    expect(pluginEnabledState(project, home)?.enabled).toBe(true);
   });
 
   it("ignores a malformed settings file", () => {
@@ -92,6 +112,11 @@ describe("isPluginInstalledFor", () => {
     mkdirSync(sub, { recursive: true });
     expect(isPluginInstalledFor(sub, home)).toBe(true);
 
+    const dotted = join(project, "..sub");
+    mkdirSync(dotted, { recursive: true });
+    installRecord([{ scope: "project", projectPath: project }]);
+    expect(isPluginInstalledFor(dotted, home)).toBe(true);
+
     installRecord([{ scope: "project", projectPath: join(project, "other") }]);
     expect(isPluginInstalledFor(project, home)).toBe(false);
   });
@@ -109,11 +134,7 @@ describe("isPluginInstalledFor", () => {
       JSON.stringify({ plugins: { [OCR_PLUGIN_KEY]: [{ scope: "user" }] } }),
     );
     process.env.CLAUDE_CODE_PLUGIN_CACHE_DIR = root;
-    try {
-      expect(isPluginInstalledFor(project, home)).toBe(true);
-    } finally {
-      delete process.env.CLAUDE_CODE_PLUGIN_CACHE_DIR;
-    }
+    expect(isPluginInstalledFor(project, home)).toBe(true);
   });
 });
 
@@ -122,11 +143,14 @@ describe("claudeCodePlugin", () => {
     expect(claudeCodePlugin.provides).toEqual(["skills", "commands"]);
   });
 
-  it("is installed only when recorded and not turned off in settings", () => {
-    expect(claudeCodePlugin.isInstalled(project, home)).toBe(false);
+  it("tells missing, enabled and turned-off apart, naming the setting that turns it off", () => {
+    expect(claudeCodePlugin.status(project, home)).toEqual({ state: "missing" });
     installRecord([{ scope: "user" }]);
-    expect(claudeCodePlugin.isInstalled(project, home)).toBe(true);
+    expect(claudeCodePlugin.status(project, home)).toEqual({ state: "enabled" });
     settings(project, "settings.local.json", false);
-    expect(claudeCodePlugin.isInstalled(project, home)).toBe(false);
+    expect(claudeCodePlugin.status(project, home)).toEqual({
+      state: "disabled",
+      by: '"ocr@aclarify": false in .claude/settings.local.json',
+    });
   });
 });
