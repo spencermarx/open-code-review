@@ -5,6 +5,13 @@
   "projectType": "library",
   "tags": ["scope:agents", "type:assets"],
   "targets": {
+    "test": {
+      "executor": "@nx/vitest:test",
+      "outputs": ["{workspaceRoot}/coverage/packages/agents"],
+      "options": {
+        "config": "packages/agents/vitest.config.ts"
+      }
+    },
     "typecheck": {
       "executor": "nx:run-commands",
       "options": {
