@@ -7,11 +7,15 @@ import OcrChangelogRenderer, {
 const SPENCER = { name: 'Spencer Marx', email: 'spencer@example.com' };
 const TOOL = { name: 'some-tool', email: 'ruv@ruv.net' };
 
+type RendererConfig = ConstructorParameters<typeof OcrChangelogRenderer>[0];
+
+// Typed without a cast, so a field Nx renames or adds as required on
+// `ChangelogChange` fails typecheck here instead of passing silently.
 function change(
-  authors: { name: string; email: string }[],
+  authors: ChangelogChange['authors'],
   overrides: Partial<ChangelogChange> = {},
 ): ChangelogChange {
-  return {
+  const base: ChangelogChange = {
     type: 'feat',
     scope: 'cli',
     description: 'a change',
@@ -22,15 +26,15 @@ function change(
     shortHash: 'abc1234',
     revertedHashes: [],
     affectedProjects: '*',
-    ...overrides,
-  } as ChangelogChange;
+  };
+  return { ...base, ...overrides };
 }
 
 async function render(
   changes: ChangelogChange[],
   project: string | null = null,
 ): Promise<string> {
-  const renderer = new OcrChangelogRenderer({
+  const config: RendererConfig = {
     changes,
     changelogEntryVersion: '9.9.9',
     project,
@@ -42,14 +46,21 @@ async function render(
       versionTitleDate: false,
     },
     conventionalCommitsConfig: {
+      useCommitScope: true, // the Nx default
       types: {
-        feat: { semverBump: 'minor', changelog: { title: 'Features' } },
+        feat: {
+          semverBump: 'minor',
+          changelog: { title: 'Features', hidden: false },
+        },
       },
     },
-    // No remote repo data: the renderer skips GitHub username lookup.
-    remoteReleaseClient: { getRemoteRepoData: () => null },
-  } as unknown as ConstructorParameters<typeof OcrChangelogRenderer>[0]);
-  return renderer.render();
+    // Only the remote client is a stub, so only it is cast. It returns no
+    // remote repo data, which makes the renderer skip GitHub username lookup.
+    remoteReleaseClient: {
+      getRemoteRepoData: () => null,
+    } as unknown as RendererConfig['remoteReleaseClient'],
+  };
+  return new OcrChangelogRenderer(config).render();
 }
 
 describe('OcrChangelogRenderer', () => {
@@ -65,12 +76,12 @@ describe('OcrChangelogRenderer', () => {
     'leaves the tool with email %s out of the Thank You section',
     async (email) => {
       const out = await render([
-        change([SPENCER, { name: 'some-tool', email }]),
+        change([SPENCER, { ...TOOL, email }]),
       ]);
 
       expect(out).toContain('### ❤️ Thank You');
       expect(out).toContain('- Spencer Marx');
-      expect(out).not.toContain('some-tool');
+      expect(out).not.toContain(TOOL.name);
     },
   );
 
@@ -88,10 +99,10 @@ describe('OcrChangelogRenderer', () => {
 
   it('matches the tool by email regardless of case', async () => {
     const out = await render([
-      change([SPENCER, { name: 'some-tool', email: 'RUV@ruv.net' }]),
+      change([SPENCER, { ...TOOL, email: 'RUV@ruv.net' }]),
     ]);
 
-    expect(out).not.toContain('some-tool');
+    expect(out).not.toContain(TOOL.name);
   });
 
   it('keeps every real contributor', async () => {
@@ -109,6 +120,16 @@ describe('OcrChangelogRenderer', () => {
 
     expect(out).toContain('a change');
     expect(out).not.toContain('Thank You');
+  });
+
+  it('passes through a change that has no authors', async () => {
+    const out = await render([
+      change(undefined, { description: 'authorless change' }),
+      change([SPENCER]),
+    ]);
+
+    expect(out).toContain('authorless change');
+    expect(out).toContain('- Spencer Marx');
   });
 
   it('keeps the per-project filter in a project changelog', async () => {
@@ -130,6 +151,6 @@ describe('OcrChangelogRenderer', () => {
     expect(out).not.toContain('cli-only change');
     expect(out).not.toContain('Other Person');
     expect(out).toContain('- Spencer Marx');
-    expect(out).not.toContain('some-tool');
+    expect(out).not.toContain(TOOL.name);
   });
 });
