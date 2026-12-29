@@ -72,9 +72,12 @@
     "changelog": {
       "workspaceChangelog": {
         "file": "CHANGELOG.md",
-        "createRelease": "github"
+        "createRelease": "github",
+        "renderer": "{workspaceRoot}/packages/agents/release/changelog-renderer.ts"
       },
-      "projectChangelogs": true
+      "projectChangelogs": {
+        "renderer": "{workspaceRoot}/packages/agents/release/changelog-renderer.ts"
+      }
     },
     "git": {
       "commit": true,

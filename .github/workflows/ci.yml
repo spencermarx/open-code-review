@@ -104,7 +104,11 @@ jobs:
           set -uo pipefail
           pnpm nx run-many -t build --projects=platform,cli,dashboard
           rc=0
-          for dir in packages/shared/platform packages/cli packages/dashboard; do
+          # Every project with a `test` target, read from the nx graph so a new
+          # or moved package cannot silently drop out of cross-OS coverage.
+          dirs=$(pnpm -s nx graph --file=stdout | node -e 'const nodes = JSON.parse(require("fs").readFileSync(0, "utf8")).graph.nodes; for (const n of Object.values(nodes)) if (n.data.targets?.test) console.log(n.data.root)' | tr -d '\r')
+          if [ -z "$dirs" ]; then echo "No projects with a test target found in the nx graph"; exit 1; fi
+          for dir in $dirs; do
             echo "===== vitest: $dir ====="
             (cd "$dir" && pnpm exec vitest run --reporter=verbose) || rc=1
           done
