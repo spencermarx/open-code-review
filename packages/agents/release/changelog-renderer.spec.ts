@@ -122,7 +122,7 @@ describe('OcrChangelogRenderer', () => {
     expect(out).not.toContain('Thank You');
   });
 
-  it('passes through a change that has no authors', async () => {
+  it('renders a change that has no authors without throwing', async () => {
     const out = await render([
       change(undefined, { description: 'authorless change' }),
       change([SPENCER]),

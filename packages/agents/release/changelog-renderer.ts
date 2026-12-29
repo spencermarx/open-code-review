@@ -25,11 +25,12 @@ export const NON_PERSON_AUTHOR_EMAILS: ReadonlySet<string> = new Set(
  * `release.changelog.{workspaceChangelog,projectChangelogs}.renderer`, and
  * lives here beside `version-actions.ts`, the other release hook.
  *
- * `filterChanges` is called from the base class constructor, before this
- * class's own fields are initialized. Anything it reads must live at module
- * scope, like `NON_PERSON_AUTHOR_EMAILS`, never in an instance field: a field
- * would still be `undefined` there, and the release would crash while
- * rendering the changelog.
+ * `filterChanges` is the first thing the base class constructor does, so no
+ * `this` property is set when it runs: not this class's fields, and not the
+ * base class's own `project`, `changelogRenderOptions` or
+ * `conventionalCommitsConfig`. Use only its arguments and module-scope values,
+ * like `NON_PERSON_AUTHOR_EMAILS`. Reading a `this` property there gets
+ * `undefined`, which can crash the release or quietly change the changelog.
  */
 export default class OcrChangelogRenderer extends DefaultChangelogRenderer {
   protected override filterChanges(
