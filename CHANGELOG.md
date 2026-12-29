@@ -1,3 +1,25 @@
+## 2.6.0 (2026-12-29)
+
+### 🚀 Features
+
+- **cli:** install the OCR skill into each tool's skills directory ([#79](https://github.com/spencermarx/open-code-review/issues/79))
+- **cli:** install from one plan with the fewest skill pointers ([92589f5](https://github.com/spencermarx/open-code-review/commit/92589f5))
+- **cli:** per-harness package delivery for the OCR Claude Code plugin ([50c8f0b](https://github.com/spencermarx/open-code-review/commit/50c8f0b))
+
+### 🩹 Fixes
+
+- **cli:** install skill pointers once per directory and warn on failure ([#81](https://github.com/spencermarx/open-code-review/issues/81))
+- **cli:** keep saved tools pre-selected and stop legacy agents adoption ([#81](https://github.com/spencermarx/open-code-review/issues/81))
+- **cli:** address round-4 review of the install plan ([54f23b9](https://github.com/spencermarx/open-code-review/commit/54f23b9))
+- **cli:** address round-5 review of package delivery ([6d8867f](https://github.com/spencermarx/open-code-review/commit/6d8867f))
+- **release:** leave the claude-flow tool out of the changelog's Thank You list ([347858c](https://github.com/spencermarx/open-code-review/commit/347858c))
+- **release:** leave Claude co-authors out of the Thank You list too ([94b1f35](https://github.com/spencermarx/open-code-review/commit/94b1f35))
+
+### ❤️ Thank You
+
+- i-falomkin @i-falomkin
+- Spencer Marx
+
 ## 2.5.1 (2026-11-01)
 
 ### 🩹 Fixes
